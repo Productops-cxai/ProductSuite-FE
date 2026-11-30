@@ -245,6 +245,12 @@ export function CommunicationExportDialog({
                   <div>
                     <span className="text-muted-foreground">From: </span>
                     {email.from_email || "—"}
+                    {email.from_name ? ` · ${email.from_name}` : ""}
+                    {email.from_failover || /from failover/i.test(email.restriction_reason || "") ? (
+                      <span className="ml-2">
+                        <StatusPill tone="warning">Sent via failover</StatusPill>
+                      </span>
+                    ) : null}
                   </div>
                   <div>
                     <span className="text-muted-foreground">To: </span>

@@ -1501,6 +1501,15 @@ export interface PayflowCommunication {
    * Unsubscribe Option rule (Consent & Opt-Out).
    */
   include_unsubscribe?: boolean | null;
+  /**
+   * Send-time From, when the communications API includes it.
+   * `email_from` remains the client profile address.
+   */
+  from_email?: string | null;
+  from_name?: string | null;
+  sender_identity_id?: number | null;
+  /** True only when the API itself flags a From failover. */
+  from_failover?: boolean | null;
   created_at?: string | null;
   updated_at?: string | null;
 }
@@ -1531,6 +1540,60 @@ export interface PayflowCommExportEmail {
   channel?: string | null;
   purpose?: string | null;
   workflow_name?: string | null;
+  from_name?: string | null;
+  sender_identity_id?: number | null;
+  restriction_reason?: string | null;
+  from_failover?: boolean | null;
+}
+
+export interface PayflowEmailProviderStatus {
+  configured: boolean;
+  provider?: string | null;
+  is_active: boolean;
+  label?: string | null;
+  has_api_key: boolean;
+  has_webhook_verification_key: boolean;
+  last_checked_at?: string | null;
+  last_error?: string | null;
+  ok?: boolean | null;
+  error?: string | null;
+  deleted?: boolean | null;
+}
+
+export interface PayflowDnsRecord {
+  type?: string | null;
+  host?: string | null;
+  data?: string | null;
+  value?: string | null;
+  valid?: string | boolean | null;
+  kind?: string | null;
+}
+
+export interface PayflowSenderIdentity {
+  id: number;
+  client_id: number;
+  email_provider_id?: number | null;
+  email: string;
+  display_name?: string | null;
+  domain: string;
+  is_enabled: boolean;
+  is_primary: boolean;
+  verification_status: string;
+  sendgrid_domain_id?: string | null;
+  dns_records: PayflowDnsRecord[];
+  last_verified_at?: string | null;
+  failover_order: number;
+  last_error?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface PayflowSenderDomain {
+  domain: string;
+  verification_status: string;
+  sendgrid_domain_id?: string | null;
+  dns_records: PayflowDnsRecord[];
+  emails: string[];
 }
 
 /** JSON preview from POST /payflow/comms/export?format=json. */
@@ -1598,6 +1661,9 @@ export interface PayflowEmailUnsubscribeListItem {
   source: string;
   review_required: boolean;
   unsubscribed_at: string;
+  /** Present only when the unsubscribe API includes the From address. */
+  from_email?: string | null;
+  sender_email?: string | null;
 }
 
 export interface PayflowEmailUnsubscribeListResponse {

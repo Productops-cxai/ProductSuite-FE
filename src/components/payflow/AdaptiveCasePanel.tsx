@@ -39,6 +39,7 @@ import type {
   PayflowAdaptiveModifyPayload,
   PayflowAdaptivePreview,
 } from "../../types/adaptive";
+import { ExpectedFromNote } from "./EmailSenderConfig";
 import {
   Btn,
   Field,
@@ -62,6 +63,7 @@ const MODIFY_CHOICES: { value: ModifyChoice; label: string }[] = [
 
 type Props = {
   accountId: number;
+  clientId?: number | null;
   run: PayflowWorkflowRun | null;
   canEdit: boolean;
   customerLanguage?: string | null;
@@ -86,9 +88,11 @@ function usageBadge(state?: string | null): { label: string; tone: "success" | "
 function PreviewBlock({
   preview,
   customerLanguage,
+  clientId,
 }: {
   preview: PayflowAdaptivePreview;
   customerLanguage?: string | null;
+  clientId?: number | null;
 }) {
   const [tab, setTab] = useState<"email" | "sms">(preview.body || preview.subject ? "email" : "sms");
   const language = languageDisplay(preview.language, customerLanguage);
@@ -121,6 +125,7 @@ function PreviewBlock({
         <div className="mt-2 space-y-1 text-[12.5px]">
           <p className="font-medium">{preview.subject || "No subject"}</p>
           <p className="whitespace-pre-wrap text-muted-foreground">{preview.body || "No email text"}</p>
+          <ExpectedFromNote clientId={clientId} />
         </div>
       ) : (
         <p className="mt-2 whitespace-pre-wrap text-[12.5px] text-muted-foreground">
@@ -211,6 +216,7 @@ function UsageCell({
 
 export function AdaptiveCasePanel({
   accountId,
+  clientId,
   run,
   canEdit,
   customerLanguage,
@@ -532,7 +538,11 @@ export function AdaptiveCasePanel({
               ) : null}
               {focus.decision.action === "use_follow_up" && focus.decision.preview ? (
                 <div className="mt-3">
-                  <PreviewBlock preview={focus.decision.preview} customerLanguage={customerLanguage} />
+                  <PreviewBlock
+                    preview={focus.decision.preview}
+                    customerLanguage={customerLanguage}
+                    clientId={clientId}
+                  />
                   <p className="mt-2 text-[11.5px] text-muted-foreground">
                     Email consent: {emailConsent == null ? "—" : emailConsent ? "Yes" : "No"}
                     {eligibility?.email?.eligibility_status

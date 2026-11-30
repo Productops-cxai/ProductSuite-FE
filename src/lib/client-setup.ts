@@ -3,6 +3,7 @@ import {
   generalConfigIssues,
   type ClientDraft,
 } from "../components/payflow/client-config-sections";
+import type { SenderGate } from "./sender-attribution";
 import type {
   PayflowClientDetail,
   PayflowOnboardingProgress,
@@ -163,13 +164,14 @@ function preferPrefixedIssue(a: string, b: string): string {
 export function remainingSetupIssueMessages(
   detail: PayflowClientDetail,
   draft?: ClientDraft | null,
+  senderGate?: SenderGate | null,
 ): string[] {
   // Prefer section-prefixed setup_issues; activation_blockers often repeat the same text bare.
   const liveGeneral = draft
     ? generalConfigIssues(draft).map((m) => `Client Profile: ${m}`)
     : generalIssuesFromDetail(detail).map((m) => `Client Profile: ${m}`);
   const liveBranding = draft
-    ? brandingConfigIssues(draft).map((m) => `Branding & Channels: ${m}`)
+    ? brandingConfigIssues(draft, senderGate).map((m) => `Branding & Channels: ${m}`)
     : [];
 
   const merged = [
@@ -390,6 +392,7 @@ export function configSectionHint(
   section: string,
   detail: PayflowClientDetail,
   draft?: ClientDraft | null,
+  senderGate?: SenderGate | null,
 ): "Done" | "Needs attention" | null {
   if (section === "General") {
     const live = draft ? generalConfigIssues(draft) : generalIssuesFromDetail(detail);
@@ -397,7 +400,7 @@ export function configSectionHint(
   }
   if (section === "Branding & Channels") {
     if (draft) {
-      return brandingConfigIssues(draft).length === 0 ? "Done" : "Needs attention";
+      return brandingConfigIssues(draft, senderGate).length === 0 ? "Done" : "Needs attention";
     }
   }
   const stages = buildOnboardingStages(detail);

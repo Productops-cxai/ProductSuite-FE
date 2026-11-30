@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError } from "../../api/client";
+import { unsubscribeFromEmail } from "../../lib/sender-attribution";
 import { listPayflowClients, listPayflowEmailUnsubscribes } from "../../api/payflow";
 import {
   Btn,
@@ -125,6 +126,10 @@ function UnsubscribeDetailModal({
             <DetailLine label="Client" value={row.client_name || "—"} />
             <DetailLine label="Account" value={row.account_reference || "—"} />
             <DetailLine label="Email" value={row.email_masked || "—"} />
+            <DetailLine
+              label="From email"
+              value={unsubscribeFromEmail(row) || "Not included in this response"}
+            />
             <DetailLine label="Balance" value={formatUnsubscribeBalance(row.outstanding_balance)} />
             <DetailLine label="Reasons" value={reasonText(row)} />
             <DetailLine label="Comments" value={row.comment?.trim() || "—"} />
@@ -305,6 +310,7 @@ export function PayFlowEmailUnsubscribesPage({ embedded = false }: { embedded?: 
                   "Account",
                   "Client",
                   "Email",
+                  "From email",
                   "Balance",
                   "Reasons",
                   "Comment",
@@ -321,6 +327,7 @@ export function PayFlowEmailUnsubscribesPage({ embedded = false }: { embedded?: 
                     <Td className="tabular">{row.account_reference || "—"}</Td>
                     <Td>{row.client_name || "—"}</Td>
                     <Td className="text-muted-foreground">{row.email_masked || "—"}</Td>
+                    <Td>{unsubscribeFromEmail(row) || "—"}</Td>
                     <Td className="tabular">{formatUnsubscribeBalance(row.outstanding_balance)}</Td>
                     <Td className="max-w-[240px] whitespace-normal">{reasonText(row)}</Td>
                     <Td className="max-w-[200px] whitespace-normal text-muted-foreground">
