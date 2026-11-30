@@ -22,6 +22,7 @@ import { usePayFlowAccess } from "../../context/PayFlowAccessContext";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { useOffsetPagination } from "../../hooks/useOffsetPagination";
 import { incompleteSetupSections, isClientSettingUp } from "../../lib/client-setup";
+import { senderSetupIssue } from "../../lib/sender-attribution";
 import { invalidateCache } from "../../lib/dedupeAsync";
 import { SHOW_PAYFLOW_DELETE } from "../../lib/payflow-features";
 import type { PayflowClient } from "../../types";
@@ -246,6 +247,11 @@ export function PayFlowClientsPage() {
                       {c.client_type_label || c.client_type || "—"} ·{" "}
                       {c.business_domain_label || c.business_domain || "Collections"}
                     </p>
+                    {senderSetupIssue(c.setup_issues) ? (
+                      <p className="text-amber-800 dark:text-amber-200">
+                        {senderSetupIssue(c.setup_issues)}
+                      </p>
+                    ) : null}
                     {showSetupHint && remaining > 0 ? (
                       <p className="text-amber-700 dark:text-amber-400">
                         ⚠ {remaining} step{remaining > 1 ? "s" : ""} left
@@ -311,6 +317,11 @@ export function PayFlowClientsPage() {
                   <Link to={`/payflow/clients/${c.id}`} className="hover:underline">
                     <PrimaryCell title={c.name} subtitle={c.industry || c.category || undefined} />
                   </Link>
+                  {senderSetupIssue(c.setup_issues) ? (
+                    <p className="mt-1 max-w-[280px] text-[11px] leading-snug text-amber-800 dark:text-amber-200">
+                      {senderSetupIssue(c.setup_issues)}
+                    </p>
+                  ) : null}
                   {showSetupHint ? (
                     <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
                       {remaining > 0 ? (

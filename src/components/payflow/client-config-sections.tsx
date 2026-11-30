@@ -15,6 +15,8 @@ import {
 } from "./lovable/payflow-ui";
 import { resolveAvatarUrl } from "../ui/UserAvatar";
 import { LogoCropModal } from "./LogoCropModal";
+import { EmailSenderConfig } from "./EmailSenderConfig";
+import type { SenderGate } from "../../lib/sender-attribution";
 import { removePayflowClientLogo, uploadPayflowClientLogo } from "../../api/payflow";
 import { ApiError } from "../../api/client";
 import { useIsMobile } from "../../hooks/useIsMobile";
@@ -187,6 +189,9 @@ export interface SectionProps {
   /** Governance rules only — falls back to readOnly when unset. */
   governanceReadOnly?: boolean;
   clientId?: number | null;
+  senderGate?: SenderGate | null;
+  onSenderGateChange?: (gate: SenderGate | null) => void;
+  onRefreshClient?: () => void;
   onClientUpdated?: (detail: {
     logo_url?: string | null;
     brand_name?: string;
@@ -1339,7 +1344,7 @@ export function MappingSection({
 /* ---------------- Branding ---------------- */
 
 /** Shared FE checks aligned with BE activation / onboarding branding rules. */
-export function brandingConfigIssues(draft: ClientDraft): string[] {
+export function brandingConfigIssues(draft: ClientDraft, gate?: SenderGate | null): string[] {
   const c = draft.config;
   const issues: string[] = [];
   if (!c.channels.email && !c.channels.sms) {
@@ -1353,8 +1358,16 @@ export function brandingConfigIssues(draft: ClientDraft): string[] {
     issues.push("Sender name is required (set in Branding & Channels)");
   }
   if (c.clientType === "First Party") {
-    if (c.channels.email && !c.emailFrom.trim()) {
-      issues.push("Email from address is required when Email is enabled");
+    if (c.channels.email) {
+      if (gate) {
+        if (!gate.configured || !gate.verifiedPrimary) {
+          issues.push(
+            "Connect SendGrid and verify a primary From email (DNS) when Email is enabled",
+          );
+        }
+      } else if (!c.emailFrom.trim()) {
+        issues.push("Email from address is required when Email is enabled");
+      }
     }
     if (c.channels.sms && !c.smsSenderId.trim()) {
       issues.push("SMS sender ID is required when SMS is enabled");
@@ -1369,6 +1382,8 @@ export function BrandingSection({
   readOnly,
   clientId,
   onClientUpdated,
+  onSenderGateChange,
+  onRefreshClient,
 }: SectionProps) {
   const c = draft.config;
   const thirdParty = c.clientType === "Third Party";
@@ -1677,22 +1692,41 @@ export function BrandingSection({
           <ToggleRow label="WhatsApp" badge="Coming Later" checked={false} disabled />
         </div>
 
-        {c.channels.email && (
+        {c.channels.email && thirdParty ? (
           <Field
             label="Email From Address"
-            hint={
-              thirdParty
-                ? "Third Party sends from the PayFlow operator address (SENDGRID_FROM_EMAIL on the server), not this field."
-                : "Must be a verified Sender Identity in SendGrid."
-            }
+            hint="Third Party sends from the PayFlow operator address on the server. Client SendGrid and multiple From addresses are not used."
+          >
+            <TextInput value="PayFlow operator (NCRi)" onChange={() => undefined} disabled />
+          </Field>
+        ) : null}
+        {c.channels.email && !thirdParty ? (
+          <Field
+            label="Primary From"
+            hint="Comes from the verified Primary sender below. This field is not edited here, and the server chooses the address used on each send."
           >
             <TextInput
-              value={thirdParty ? "PayFlow operator (NCRi)" : c.emailFrom}
-              onChange={(v) => patchConfig({ emailFrom: v })}
-              disabled={readOnly || thirdParty}
+              value={c.emailFrom}
+              onChange={() => undefined}
+              disabled
+              placeholder="No primary sender yet"
             />
           </Field>
-        )}
+        ) : null}
+        {!thirdParty ? (
+          <EmailSenderConfig
+            clientId={clientId}
+            emailEnabled={c.channels.email}
+            onGateChange={onSenderGateChange}
+            onRefreshClient={onRefreshClient}
+            onPrimaryChange={(email, displayName) =>
+              patchConfig({
+                emailFrom: email,
+                ...(displayName ? { senderName: c.senderName.trim() ? c.senderName : displayName } : {}),
+              })
+            }
+          />
+        ) : null}
         {c.channels.sms && (
           <Field label="SMS Sender ID">
             <TextInput

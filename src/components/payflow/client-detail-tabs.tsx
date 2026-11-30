@@ -10,6 +10,7 @@ import {
   type PayflowCommListParams,
 } from "../../api/payflow";
 import { dateRangeOrderError, resolveCommDateBounds } from "../../lib/comm-query";
+import { displayedFrom, failoverCue } from "../../lib/sender-attribution";
 import { ClientComplianceRulesPanel } from "./ClientComplianceRules";
 import { CommDateRangeControls } from "./CommDateRangeControls";
 import { CommunicationExportDialog } from "./CommunicationExportDialog";
@@ -517,7 +518,7 @@ export function ClientCommunicationsTab({
                   key={c.id}
                   to={`/payflow/comms/${c.id}`}
                   title={c.customer_name || "—"}
-                  subtitle={[c.recipient, c.channel, c.purpose].filter(Boolean).join(" · ")}
+                  subtitle={[c.recipient, c.channel, displayedFrom(c).email, c.purpose].filter(Boolean).join(" · ")}
                   badges={<StatusPill>{c.status}</StatusPill>}
                   meta={
                     [c.portfolio_name, c.account_reference, c.date_label, c.time_label]
@@ -529,13 +530,19 @@ export function ClientCommunicationsTab({
             </MobileRecordCards>
           ) : (
             <DataTable
-              minWidth={980}
-              head={["Customer", "Recipient", "Account", "Portfolio", "Subject", "Status", "When", ""]}
+              minWidth={1100}
+              head={["Customer", "Recipient", "From email", "Account", "Portfolio", "Subject", "Status", "When", ""]}
             >
               {rows.map((c) => (
                 <Tr key={c.id}>
                   <Td className="font-medium">{c.customer_name || "—"}</Td>
                   <Td className="text-muted-foreground">{c.recipient || "—"}</Td>
+                  <Td>
+                    <div className="space-y-1">
+                      <p>{c.channel === "Email" ? displayedFrom(c).email || "—" : "—"}</p>
+                      {failoverCue(c).active ? <StatusPill tone="warning">Sent via failover</StatusPill> : null}
+                    </div>
+                  </Td>
                   <Td className="tabular text-muted-foreground">
                     {c.account_reference || c.case_reference || "—"}
                   </Td>

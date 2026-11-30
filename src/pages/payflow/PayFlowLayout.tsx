@@ -141,6 +141,16 @@ function NotificationBell() {
         }
       }
       setOpen(false);
+      const text = `${n.title || ""} ${n.body || ""}`.toLowerCase();
+      const senderAlert =
+        n.client_id != null &&
+        /sendgrid|dns authentic|verified primary|webhook verification|sender identity/.test(text);
+      if (senderAlert) {
+        navigate(
+          `/payflow/clients/${n.client_id}?tab=Configuration&section=${encodeURIComponent("Branding & Channels")}#email-senders`,
+        );
+        return;
+      }
       if (!n.link) return;
       const target = adaptive
         ? n.link.includes("#adaptive-workflow")

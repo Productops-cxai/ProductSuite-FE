@@ -27,6 +27,7 @@ import {
   Tr,
   type Tone,
 } from "../../components/payflow/lovable/payflow-ui";
+import { displayedFrom, failoverCue } from "../../lib/sender-attribution";
 import { PayFlowEmailUnsubscribesPage } from "./EmailUnsubscribesPage";
 import { MobileRecordCard, MobileRecordCards } from "../../components/ui/MobileRecordCards";
 import { Pagination } from "../../components/ui/Pagination";
@@ -79,6 +80,21 @@ function engagementLabel(c: PayflowCommunication) {
   return c.engagement;
 }
 
+function FromCell({ comm }: { comm: PayflowCommunication }) {
+  const from = displayedFrom(comm);
+  const failover = failoverCue(comm);
+  if (comm.channel !== "Email") return <span className="text-muted-foreground">—</span>;
+  return (
+    <div className="space-y-1">
+      <p className="font-medium">{from.email || "—"}</p>
+      {from.source === "profile" ? (
+        <p className="text-[10px] text-muted-foreground">Client profile From</p>
+      ) : null}
+      {failover.active ? <StatusPill tone="warning">Sent via failover</StatusPill> : null}
+    </div>
+  );
+}
+
 const COMM_TABS = ["Communications", "Unsubscribers"] as const;
 
 export function PayFlowCommsPage() {
@@ -116,6 +132,7 @@ export function PayFlowCommsPage() {
     searchParams.get("journey") || searchParams.get("workflow") || "All Workflows",
   );
   const [purpose, setPurpose] = useState("All Purposes");
+  const [fromFilter, setFromFilter] = useState("");
   const filterKey = [
     debouncedQuery,
     date,
@@ -264,6 +281,11 @@ export function PayFlowCommsPage() {
     };
   }, [listFilters, dateBounds.error, offset, pageSize, showUnsubscribers]);
 
+  const visibleRows = useMemo(() => {
+    const q = fromFilter.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter((row) => (displayedFrom(row).email || "").toLowerCase().includes(q));
+  }, [rows, fromFilter]);
   const rangeDirty = pendingFrom !== appliedFrom || pendingTo !== appliedTo;
   const rangeActive = Boolean(appliedFrom || appliedTo || date !== "All Dates");
 
@@ -431,6 +453,16 @@ export function PayFlowCommsPage() {
             onChange={setPurpose}
             options={["All Purposes", ...purposes]}
           />
+          <label className="flex h-9 items-center gap-2 rounded-md border border-border bg-card px-2.5">
+            <span className="shrink-0 text-[11px] font-medium text-muted-foreground">From</span>
+            <input
+              value={fromFilter}
+              onChange={(event) => setFromFilter(event.target.value)}
+              placeholder="This page"
+              aria-label="Filter loaded rows by From email"
+              className="w-36 bg-transparent text-[13px] outline-none"
+            />
+          </label>
           <span
             className="inline-flex xl:ml-auto"
             title={
@@ -455,6 +487,9 @@ export function PayFlowCommsPage() {
         {!dateError && !loading ? (
           <p className="mb-3 text-[12px] text-muted-foreground">
             {`${total} communication${total === 1 ? "" : "s"} match the current filters. Records older than each client's retention period are excluded.`}
+            {fromFilter.trim()
+              ? " From email filters the rows already loaded on this page. The communications API has no sender query."
+              : ""}
           </p>
         ) : null}
 
@@ -472,7 +507,7 @@ export function PayFlowCommsPage() {
           <>
             {isMobile ? (
               <MobileRecordCards>
-                {rows.map((c) => (
+                {visibleRows.map((c) => (
                   <MobileRecordCard
                     key={c.id}
                     to={`/payflow/comms/${c.id}`}
@@ -489,6 +524,10 @@ export function PayFlowCommsPage() {
                     meta={
                       <div className="space-y-0.5">
                         <p>{c.purpose}</p>
+                        <p>
+                          {displayedFrom(c).email || "No From returned"}
+                          {failoverCue(c).active ? " · Sent via failover" : ""}
+                        </p>
                         <p>{engagementLabel(c)}</p>
                       </div>
                     }
@@ -497,7 +536,7 @@ export function PayFlowCommsPage() {
               </MobileRecordCards>
             ) : (
               <DataTable
-                minWidth={1240}
+                minWidth={1360}
                 head={[
                   "Time",
                   "Client",
@@ -505,13 +544,14 @@ export function PayFlowCommsPage() {
                   "Customer",
                   "Account",
                   "Channel",
+                  "From email",
                   "Purpose",
                   "Workflow",
                   "Status",
                   "Engagement",
                 ]}
               >
-                {rows.map((c) => {
+                {visibleRows.map((c) => {
                   const preview = (c.body_lines || []).filter(Boolean).join(" ").slice(0, 80);
                   const subtitleParts = [
                     c.date_label || c.code,
@@ -548,6 +588,9 @@ export function PayFlowCommsPage() {
                         <StatusPill tone={c.channel === "SMS" ? "info" : "neutral"}>
                           {c.channel}
                         </StatusPill>
+                      </Td>
+                      <Td>
+                        <FromCell comm={c} />
                       </Td>
                       <Td>{c.purpose}</Td>
                       <Td className="text-muted-foreground">{c.workflow_name || "—"}</Td>

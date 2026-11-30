@@ -15,6 +15,7 @@ import {
   type Tone,
 } from "../../components/payflow/lovable/payflow-ui";
 import { usePayFlowAccess } from "../../context/PayFlowAccessContext";
+import { displayedFrom, failoverCue } from "../../lib/sender-attribution";
 import { cn } from "../../lib/utils";
 import type { PayflowCommunication } from "../../types";
 
@@ -556,9 +557,22 @@ export function PayFlowCommDetailPage() {
                 ) : null}
                 <p className="text-[12px] text-muted-foreground">
                   {senderName}
-                  {comm.email_from && comm.channel === "Email" ? ` · ${comm.email_from}` : ""}
+                  {comm.channel === "Email" && displayedFrom(comm).email
+                    ? ` · ${displayedFrom(comm).email}`
+                    : ""}
+                  {comm.channel === "Email" && displayedFrom(comm).source === "profile"
+                    ? " (client profile From)"
+                    : ""}
                   {comm.sms_sender_id && comm.channel === "SMS" ? ` · ${comm.sms_sender_id}` : ""}
                 </p>
+                {comm.channel === "Email" && failoverCue(comm).active ? (
+                  <p className="text-[12px] text-foreground">
+                    <StatusPill tone="warning">Sent via failover</StatusPill>
+                    {failoverCue(comm).detail ? (
+                      <span className="ml-2 text-muted-foreground">{failoverCue(comm).detail}</span>
+                    ) : null}
+                  </p>
+                ) : null}
                 {unsubscribeFooter === "yes" ? (
                   <div className="border-t border-border pt-3">
                     <p
