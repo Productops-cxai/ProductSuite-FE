@@ -20,7 +20,9 @@ import {
   MarkUnsubscribedModal,
   type MarkUnsubscribedInput,
 } from "../../components/payflow/MarkUnsubscribedModal";
+import { displayedFrom, failoverCue } from "../../lib/sender-attribution";
 import { AdaptiveCasePanel } from "../../components/payflow/AdaptiveCasePanel";
+import { CaseEmailSenderPanel } from "../../components/payflow/EmailSenderConfig";
 import { WorkflowFlowPanel } from "../../components/payflow/WorkflowFlowPanel";
 import {
   Btn,
@@ -243,6 +245,7 @@ function displayTimelineLabel(label: string, source?: string | null): string {
     return "Created from file upload";
   }
   if (key === "created" || key.startsWith("account created")) return "Created";
+  if (key === "email_from_failover" || key.includes("from failover")) return "Email sender changed";
   return label;
 }
 
@@ -687,7 +690,9 @@ export function PayFlowCaseDetailPage() {
         at: rawAt ? formatStamp(rawAt) : [c.date_label, c.time_label].filter(Boolean).join(" ") || "—",
         atMs: stampMs(rawAt),
         label: `${c.channel} · ${c.purpose}`,
-        detail: c.status,
+        detail: [c.status, c.channel === "Email" ? displayedFrom(c).email : null, failoverCue(c).detail]
+          .filter(Boolean)
+          .join(" · "),
         communicationId: c.id,
         href: `/payflow/comms/${c.id}`,
         uiStatus: c.status === "Failed" ? "Failed" : undefined,
@@ -1186,8 +1191,15 @@ export function PayFlowCaseDetailPage() {
             ) : null}
           </Panel>
 
+          <CaseEmailSenderPanel
+            clientId={account.client_id}
+            comms={comms}
+            emailConsent={account.email_consent}
+          />
+
           <AdaptiveCasePanel
             accountId={account.id}
+            clientId={account.client_id}
             run={execution}
             canEdit={hasPermission("create_edit_workflows")}
             customerLanguage={account.language}

@@ -33,6 +33,7 @@ import {
 } from "../../api/compliance";
 import type { ClientComplianceChoice } from "../../types";
 import { usePayFlowAccess } from "../../context/PayFlowAccessContext";
+import type { SenderGate } from "../../lib/sender-attribution";
 import { cn } from "../../lib/utils";
 import type { PayflowUser } from "../../types";
 
@@ -72,6 +73,7 @@ export function PayFlowClientNewPage() {
   const [activatedName, setActivatedName] = useState<string | null>(null);
   const [complianceSelection, setComplianceSelection] = useState<ClientComplianceChoice[] | null>(null);
   const [complianceTouched, setComplianceTouched] = useState(false);
+  const [senderGate, setSenderGate] = useState<SenderGate | null>(null);
 
   useEffect(() => {
     // Loaded separately: someone who may create clients but not manage users gets
@@ -112,7 +114,7 @@ export function PayFlowClientNewPage() {
     return draft.supervisorUserIds.map((id) => map.get(id) || id);
   }, [draft.supervisorUserIds, supervisors]);
 
-  const brandingIssues = brandingConfigIssues(draft);
+  const brandingIssues = brandingConfigIssues(draft, senderGate);
   const postalIssues = postalCodeConfigIssues(draft);
   const issues: string[] = [];
   issues.push(...postalIssues);
@@ -320,6 +322,8 @@ export function PayFlowClientNewPage() {
     supervisorUsers: supervisors,
     governanceRules,
     clientId,
+    senderGate,
+    onSenderGateChange: setSenderGate,
     onClientUpdated: (updated: { logo_url?: string | null }) => {
       setDraft((d) => ({
         ...d,

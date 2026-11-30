@@ -23,6 +23,9 @@ import type {
   PayflowClientsListResponse,
   PayflowCommunication,
   PayflowCommExportReport,
+  PayflowEmailProviderStatus,
+  PayflowSenderDomain,
+  PayflowSenderIdentity,
   PayflowCommunicationEligibility,
   PayflowCommunicationsListResponse,
   PayflowAccountEmailUnsubscribeResponse,
@@ -290,6 +293,127 @@ export async function removePayflowClientLogo(clientId: number) {
   );
   invalidateCache("payflow:");
   return client;
+}
+
+export function getClientEmailProvider(clientId: number) {
+  return apiRequest<PayflowEmailProviderStatus>(`/payflow/clients/${clientId}/email-provider`);
+}
+
+export async function upsertClientEmailProvider(
+  clientId: number,
+  body: {
+    api_key?: string;
+    webhook_verification_key?: string;
+    label?: string;
+    is_active?: boolean;
+  },
+) {
+  const res = await apiRequest<PayflowEmailProviderStatus>(
+    `/payflow/clients/${clientId}/email-provider/upsert`,
+    { method: "POST", body },
+  );
+  invalidateCache("payflow:");
+  return res;
+}
+
+export async function testClientEmailProvider(clientId: number) {
+  const res = await apiRequest<PayflowEmailProviderStatus>(
+    `/payflow/clients/${clientId}/email-provider/test`,
+    { method: "POST" },
+  );
+  invalidateCache("payflow:");
+  return res;
+}
+
+export async function deleteClientEmailProvider(clientId: number) {
+  const res = await apiRequest<PayflowEmailProviderStatus>(
+    `/payflow/clients/${clientId}/email-provider/delete`,
+    { method: "POST" },
+  );
+  invalidateCache("payflow:");
+  return res;
+}
+
+export function listClientSenderIdentities(clientId: number) {
+  return apiRequest<{ items: PayflowSenderIdentity[] }>(
+    `/payflow/clients/${clientId}/sender-identities`,
+  );
+}
+
+export function listClientSenderDomains(clientId: number) {
+  return apiRequest<{ items: PayflowSenderDomain[] }>(
+    `/payflow/clients/${clientId}/sender-domains`,
+  );
+}
+
+export async function createClientSenderIdentity(
+  clientId: number,
+  body: {
+    email: string;
+    display_name?: string;
+    is_primary?: boolean;
+    failover_order?: number;
+  },
+) {
+  const res = await apiRequest<PayflowSenderIdentity>(
+    `/payflow/clients/${clientId}/sender-identities`,
+    { method: "POST", body },
+  );
+  invalidateCache("payflow:");
+  return res;
+}
+
+export async function updateClientSenderIdentity(
+  clientId: number,
+  identityId: number,
+  body: { display_name?: string; failover_order?: number },
+) {
+  const res = await apiRequest<PayflowSenderIdentity>(
+    `/payflow/clients/${clientId}/sender-identities/${identityId}/update`,
+    { method: "POST", body },
+  );
+  invalidateCache("payflow:");
+  return res;
+}
+
+export async function toggleClientSenderIdentity(
+  clientId: number,
+  identityId: number,
+  isEnabled: boolean,
+) {
+  const res = await apiRequest<PayflowSenderIdentity>(
+    `/payflow/clients/${clientId}/sender-identities/${identityId}/toggle`,
+    { method: "POST", body: { is_enabled: isEnabled } },
+  );
+  invalidateCache("payflow:");
+  return res;
+}
+
+export async function setPrimaryClientSenderIdentity(clientId: number, identityId: number) {
+  const res = await apiRequest<PayflowSenderIdentity>(
+    `/payflow/clients/${clientId}/sender-identities/${identityId}/set-primary`,
+    { method: "POST" },
+  );
+  invalidateCache("payflow:");
+  return res;
+}
+
+export async function verifyClientSenderIdentity(clientId: number, identityId: number) {
+  const res = await apiRequest<PayflowSenderIdentity>(
+    `/payflow/clients/${clientId}/sender-identities/${identityId}/verify`,
+    { method: "POST" },
+  );
+  invalidateCache("payflow:");
+  return res;
+}
+
+export async function deleteClientSenderIdentity(clientId: number, identityId: number) {
+  const res = await apiRequest<{ message: string }>(
+    `/payflow/clients/${clientId}/sender-identities/${identityId}/delete`,
+    { method: "POST" },
+  );
+  invalidateCache("payflow:");
+  return res;
 }
 
 export async function activatePayflowClient(clientId: number) {

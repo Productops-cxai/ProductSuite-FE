@@ -5,8 +5,10 @@ import {
   activatePayflowClient,
   createPayflowClientPortfolio,
   deletePayflowClient,
+  getClientEmailProvider,
   getPayflowClient,
   getPayflowClientMappingCatalog,
+  listClientSenderIdentities,
   listPayflowUsers,
   updatePayflowClient,
   type UpdatePayflowClientPayload,
@@ -60,6 +62,7 @@ import {
   type OnboardingStage,
   type SetupCheck,
 } from "../../lib/client-setup";
+import { hasVerifiedPrimary, type SenderGate } from "../../lib/sender-attribution";
 import { cn } from "../../lib/utils";
 import type { PayflowClientDetail, PayflowUser } from "../../types";
 
@@ -173,14 +176,18 @@ export function PayFlowClientDetailPage() {
     [hasPermission],
   );
 
-  const initialTab = (searchParams.get("tab") as MainTab) || "Overview";
+  const initialTab = (searchParams.get("tab") as MainTab) || (searchParams.get("section") ? "Configuration" : "Overview");
   const [tab, setTab] = useState<MainTab>(
     MAIN_TABS.includes(initialTab) &&
       (!TAB_ANY_OF[initialTab] || hasPermission(TAB_ANY_OF[initialTab]!))
       ? initialTab
       : "Overview",
   );
-  const [configSection, setConfigSection] = useState<ConfigSection>("General");
+  const [configSection, setConfigSection] = useState<ConfigSection>(() => {
+    const raw = searchParams.get("section");
+    const match = CONFIG_SECTIONS.find((section) => section.toLowerCase() === (raw || "").toLowerCase());
+    return match || "General";
+  });
   const [detail, setDetail] = useState<PayflowClientDetail | null>(null);
   const [draft, setDraft] = useState<ClientDraft>(emptyDraft());
   const [supervisors, setSupervisors] = useState<PayflowUser[]>([]);
@@ -193,6 +200,7 @@ export function PayFlowClientDetailPage() {
   const [retentionConfirm, setRetentionConfirm] = useState<{ from: number; to: number } | null>(
     null,
   );
+  const [senderGate, setSenderGate] = useState<SenderGate | null>(null);
 
   const load = async () => {
     if (!Number.isFinite(id)) {
@@ -225,6 +233,35 @@ export function PayFlowClientDetailPage() {
   useEffect(() => {
     void load();
   }, [id]);
+
+  useEffect(() => {
+    if (!detail) return;
+    const firstParty =
+      detail.client_type === "first_party" || detail.client_type_label === "First Party";
+    if (!firstParty || !detail.channels?.email) {
+      setSenderGate(null);
+      return;
+    }
+    let cancelled = false;
+    Promise.all([getClientEmailProvider(detail.id), listClientSenderIdentities(detail.id)])
+      .then(([provider, list]) => {
+        if (cancelled) return;
+        setSenderGate({
+          configured: Boolean(provider.configured && provider.is_active && provider.has_api_key),
+          verifiedPrimary: hasVerifiedPrimary(list.items || []),
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [detail]);
+
+  useEffect(() => {
+    if (loading || configSection !== "Branding & Channels") return;
+    if (window.location.hash !== "#email-senders") return;
+    document.getElementById("email-senders")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [loading, configSection]);
 
   // Drop onto Overview if deep-linked tab is not permitted.
   useEffect(() => {
@@ -474,11 +511,19 @@ export function PayFlowClientDetailPage() {
       : requiredActivationChecks.length;
   const checksPct = checksTotal ? Math.round((checksDone / checksTotal) * 100) : 0;
   const requiredBlockers = activationChecks.filter((c) => c.required && !c.done);
+  const senderBlocksActivation = Boolean(
+    detail &&
+      (detail.client_type === "first_party" || detail.client_type_label === "First Party") &&
+      detail.channels?.email &&
+      senderGate &&
+      (!senderGate.configured || !senderGate.verifiedPrimary),
+  );
   const canActivate =
     Boolean(detail) &&
     isClientSettingUp(detail?.status_label || detail?.status) &&
     (detail?.activation_blockers.length ?? 0) === 0 &&
-    requiredBlockers.length === 0;
+    requiredBlockers.length === 0 &&
+    !senderBlocksActivation;
 
   if (loading) {
     return <p className="text-[13px] text-muted-foreground">Loading client…</p>;
@@ -506,6 +551,13 @@ export function PayFlowClientDetailPage() {
     aiReadOnly: !canModifyAi,
     governanceReadOnly: !canModifyGov,
     clientId: detail.id,
+    senderGate,
+    onSenderGateChange: setSenderGate,
+    onRefreshClient: () => {
+      void getPayflowClient(detail.id)
+        .then((client) => setDetail(client))
+        .catch(() => undefined);
+    },
     onClientUpdated: (updated: { logo_url?: string | null }) => {
       setDetail((prev) => (prev ? { ...prev, logo_url: updated.logo_url ?? null } : prev));
       setDraft((d) => ({
@@ -623,7 +675,7 @@ export function PayFlowClientDetailPage() {
                 ? ["Client Profile"]
                 : []),
             ];
-            const issueMessages = remainingSetupIssueMessages(detail, draft);
+            const issueMessages = remainingSetupIssueMessages(detail, draft, senderGate);
             if (missing.length === 0 && issueMessages.length === 0) return null;
             const drafting = isClientSettingUp(statusLabel);
             // Same remaining count as clients list / required onboarding (chips), not optional portfolios.
@@ -903,12 +955,17 @@ export function PayFlowClientDetailPage() {
           <div className="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)]">
             <div className="panel overflow-hidden p-2">
               {CONFIG_SECTIONS.map((s) => {
-                const hint = configSectionHint(s, detail, draft);
+                const hint = configSectionHint(s, detail, draft, senderGate);
                 return (
                   <button
                     key={s}
                     type="button"
-                    onClick={() => setConfigSection(s)}
+                    onClick={() => {
+                      setConfigSection(s);
+                      if (searchParams.get("section")) {
+                        setSearchParams({ tab: "Configuration" }, { replace: true });
+                      }
+                    }}
                     className={cn(
                       "flex w-full items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-[13px]",
                       configSection === s
