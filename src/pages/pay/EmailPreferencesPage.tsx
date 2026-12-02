@@ -2,15 +2,27 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useParams } from "react-router-dom";
 import { ApiError } from "../../api/client";
 import {
-  resubscribeEmailPreference,
   resolveEmailPreference,
   unsubscribeEmailPreference,
   type PayflowEmailPreferencePublic,
 } from "../../api/publicEmailPreferences";
-import {
-  EMAIL_UNSUBSCRIBE_REASON_OPTIONS,
-  formatUnsubscribeStamp,
-} from "../../lib/emailUnsubscribe";
+import { EMAIL_UNSUBSCRIBE_REASON_OPTIONS } from "../../lib/emailUnsubscribe";
+
+function SuccessCheckIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="size-8 text-emerald-600"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <path d="m8.2 12.3 2.5 2.5 5.2-5.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
 
 function MailOffIcon() {
   return (
@@ -49,7 +61,6 @@ export function EmailPreferencesPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
   const [selected, setSelected] = useState("");
   const [comment, setComment] = useState("");
 
@@ -62,7 +73,6 @@ export function EmailPreferencesPage() {
     let cancelled = false;
     setLoading(true);
     setError("");
-    setMessage("");
     setSelected("");
     setComment("");
     resolveEmailPreference(token)
@@ -90,12 +100,10 @@ export function EmailPreferencesPage() {
       : EMAIL_UNSUBSCRIBE_REASON_OPTIONS;
     const option = options.find((item) => item.code === selected);
     if (!option) {
-      setMessage("");
       setError("Select one reason to unsubscribe.");
       return;
     }
     setBusy(true);
-    setMessage("");
     setError("");
     const note = option.code === "other" ? comment.trim() : "";
     try {
@@ -120,27 +128,8 @@ export function EmailPreferencesPage() {
       });
       setSelected("");
       setComment("");
-      setMessage("");
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Unsubscribe failed");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleResubscribe() {
-    if (!token || busy) return;
-    setBusy(true);
-    setMessage("");
-    setError("");
-    try {
-      const res = await resubscribeEmailPreference(token);
-      setPref(res);
-      setSelected("");
-      setComment("");
-      setMessage("You are subscribed to collection emails again.");
-    } catch (err) {
-      setError(err instanceof ApiError ? err.detail : "Resubscribe failed");
     } finally {
       setBusy(false);
     }
@@ -163,47 +152,46 @@ export function EmailPreferencesPage() {
     );
   }
 
-  const brand = pref?.brand_name || "this client";
+  const brand = pref?.brand_name?.trim() || "";
   const subscribed = Boolean(pref?.subscribed);
   const reasonOptions = pref?.reason_options?.length
     ? pref.reason_options
     : EMAIL_UNSUBSCRIBE_REASON_OPTIONS;
   const showChecklist = subscribed && reasonOptions.length > 0;
-  const last = !subscribed ? pref?.last_unsubscribe : null;
-  const reasonText = last?.reason_labels?.length
-    ? last.reason_labels.join("; ")
-    : "No reason was provided.";
+
+  if (!subscribed) {
+    return (
+      <div className="grid min-h-screen place-items-center bg-[#f3f6fa] px-4 py-10">
+        <div className="w-full max-w-[440px] rounded-2xl border border-slate-200/90 bg-white px-6 py-6 shadow-[0_16px_40px_-28px_rgba(15,23,42,0.45)]">
+          <SuccessCheckIcon />
+          <h1 className="mt-4 text-[18px] font-semibold leading-snug tracking-tight text-slate-900">
+            You've been unsubscribed from email reminders
+            {brand ? ` from ${brand}` : ""}.
+          </h1>
+          <p className="mt-3 text-[14px] leading-relaxed text-slate-500">
+            It may take a short time for this to take effect. You may still receive messages
+            required by law, and other ways of contact are not affected.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <PreferenceCard brand={pref?.brand_name}>
       <MailOffIcon />
       <h1 className="mt-3 text-[22px] font-semibold tracking-tight text-slate-900">
-        {subscribed ? "Unsubscribe from Emails" : "You are unsubscribed"}
+        Unsubscribe from Emails
       </h1>
-      <p className="mt-2 text-[14px] text-slate-700">{pref?.brand_name || brand}</p>
+      <p className="mt-2 text-[14px] text-slate-700">{brand || "Email reminders"}</p>
       {pref?.email_masked ? (
         <p className="text-[14px] text-slate-500">{pref.email_masked}</p>
       ) : null}
       <p className="mt-3 text-[14px] leading-relaxed text-slate-700">
-        {subscribed
+        {brand
           ? `You can unsubscribe from email reminders from ${brand}.`
-          : `You will not receive further collection emails from ${brand}.`}
+          : "You can unsubscribe from these email reminders."}
       </p>
-
-      {last ? (
-        <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-[13px] text-slate-700">
-          <p className="font-medium text-slate-900">
-            Unsubscribed {formatUnsubscribeStamp(last.unsubscribed_at)}
-          </p>
-          <p className="mt-1 leading-relaxed">
-            <span className="font-medium text-slate-900">Reason: </span>
-            {reasonText}
-          </p>
-          {last.comment?.trim() ? (
-            <p className="mt-1 leading-relaxed text-slate-600">{last.comment.trim()}</p>
-          ) : null}
-        </div>
-      ) : null}
 
       {showChecklist ? (
         <fieldset disabled={busy} className="mt-5">
@@ -246,28 +234,16 @@ export function EmailPreferencesPage() {
         </fieldset>
       ) : null}
 
-      {message ? <p className="mt-3 text-[13px] font-medium text-emerald-700">{message}</p> : null}
       {error ? <p className="mt-3 text-[13px] font-medium text-red-600">{error}</p> : null}
 
-      {subscribed ? (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void handleUnsubscribe()}
-          className="mt-4 w-full rounded-lg bg-blue-600 px-4 py-3 text-[15px] font-semibold text-white transition-colors hover:bg-blue-700 disabled:opacity-60"
-        >
-          {busy ? "Working…" : "Confirm Unsubscribe"}
-        </button>
-      ) : (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void handleResubscribe()}
-          className="mt-4 w-full rounded-lg bg-blue-600 px-4 py-3 text-[15px] font-semibold text-white transition-colors hover:bg-blue-700 disabled:opacity-60"
-        >
-          {busy ? "Working…" : "Subscribe again"}
-        </button>
-      )}
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => void handleUnsubscribe()}
+        className="mt-4 w-full rounded-lg bg-blue-600 px-4 py-3 text-[15px] font-semibold text-white transition-colors hover:bg-blue-700 disabled:opacity-60"
+      >
+        {busy ? "Working…" : "Confirm Unsubscribe"}
+      </button>
       <p className="mt-3 text-[12px] leading-relaxed text-slate-400">
         This stops collection emails. It does not close your account or cancel a payment plan.
       </p>
