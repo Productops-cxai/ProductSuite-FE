@@ -32,6 +32,8 @@ export function unsubscribeSourceLabel(source?: string | null): string {
       return "One-click";
     case "staff":
       return "Staff";
+    case "provider":
+      return "Email provider";
     default:
       if (!source) return "—";
       return source.replace(/_/g, " ");
