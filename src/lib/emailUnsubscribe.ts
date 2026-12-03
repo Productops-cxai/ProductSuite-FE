@@ -7,12 +7,12 @@ import type { EmailUnsubscribeReasonOption } from "../types";
  */
 export const EMAIL_UNSUBSCRIBE_REASON_OPTIONS: EmailUnsubscribeReasonOption[] = [
   { code: "too_many", label: "Too many emails / contacting too often" },
-  { code: "prefer_other_channel", label: "Prefer a different channel (SMS, phone or mail)" },
-  { code: "already_paid", label: "Already paid or arranged a plan" },
-  { code: "wrong_person", label: "Not the right person / wrong contact" },
-  { code: "dispute", label: "Dispute this debt / don't believe I owe this" },
-  { code: "attorney", label: "Working with an attorney or agency" },
-  { code: "not_helpful", label: "Content not helpful or relevant" },
+  { code: "prefer_other_channel", label: "Prefer a different channel (SMS, phone, or mail)" },
+  { code: "already_paid", label: "Already paid or arranged a payment plan" },
+  { code: "wrong_person", label: "Not the right person / wrong contact details" },
+  { code: "dispute", label: "Dispute this debt / do not believe I owe this" },
+  { code: "attorney", label: "Working with an attorney or another agency" },
+  { code: "not_helpful", label: "Emails are not helpful or not relevant" },
   { code: "prefer_no_email", label: "Prefer not to receive collection emails" },
   { code: "other", label: "Other" },
 ];

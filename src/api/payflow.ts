@@ -29,6 +29,7 @@ import type {
   PayflowCommunicationEligibility,
   PayflowCommunicationsListResponse,
   PayflowAccountEmailUnsubscribeResponse,
+  PayflowAccountSenderOverride,
   PayflowEmailUnsubscribeListResponse,
   ManualSmsSendResponse,
   PayflowOperationalException,
@@ -622,6 +623,12 @@ export function updatePayflowAccountEmailConsent(
 export function getPayflowAccountEmailUnsubscribe(accountId: number) {
   return apiRequest<PayflowAccountEmailUnsubscribeResponse>(
     `/payflow/accounts/${accountId}/email-unsubscribe`,
+  );
+}
+
+export function getPayflowAccountSenderOverride(accountId: number) {
+  return apiRequest<PayflowAccountSenderOverride>(
+    `/payflow/accounts/${accountId}/sender-override`,
   );
 }
 

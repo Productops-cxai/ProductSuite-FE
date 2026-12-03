@@ -1629,20 +1629,43 @@ export interface EmailUnsubscribeReasonOption {
   label: string;
 }
 
-/** Latest recorded unsubscribe for one account. */
+/** Latest recorded unsubscribe or resubscribe for one account. */
 export interface EmailUnsubscribeEvent {
   id: number;
+  /** `unsubscribe` or `resubscribe`. Older rows omit it and mean unsubscribe. */
+  action?: "unsubscribe" | "resubscribe" | string | null;
   reasons: string[];
   reason_labels: string[];
   comment?: string | null;
   source: string;
   review_required: boolean;
-  unsubscribed_at: string;
+  /** Set on unsubscribe events. */
+  unsubscribed_at?: string | null;
+  /** Set on resubscribe events. */
+  resubscribed_at?: string | null;
+  occurred_at?: string | null;
+  from_email?: string | null;
+  sender_email?: string | null;
+  sender_identity_id?: number | null;
+  communication_id?: number | null;
 }
 
 export interface PayflowAccountEmailUnsubscribeResponse {
   account_id: number;
   last_unsubscribe: EmailUnsubscribeEvent | null;
+  last_resubscribe?: EmailUnsubscribeEvent | null;
+}
+
+/** Active From failover for one case. `active` is false when the account is on the primary sender. */
+export interface PayflowAccountSenderOverride {
+  active: boolean;
+  status?: string | null;
+  account_id: number;
+  reason?: string | null;
+  reason_label?: string | null;
+  previous_email?: string | null;
+  current_email?: string | null;
+  effective_at?: string | null;
 }
 
 /** One row of GET /payflow/email-unsubscribes (latest event per opted-out account). */
