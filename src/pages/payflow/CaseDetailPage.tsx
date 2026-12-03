@@ -8,6 +8,7 @@ import {
   listPayflowAccountPaymentLinks,
   listPayflowAccountPayments,
   getPayflowAccountEmailUnsubscribe,
+  getPayflowAccountSenderOverride,
   listPayflowComms,
   listPayflowReviews,
   reassessPayflowCase,
@@ -38,6 +39,7 @@ import { unsubscribeSourceLabel } from "../../lib/emailUnsubscribe";
 import type {
   EmailUnsubscribeEvent,
   PayflowAccount,
+  PayflowAccountSenderOverride,
   PayflowAccountPaymentsResponse,
   PayflowCommunication,
   PayflowCommunicationEligibility,
@@ -345,6 +347,8 @@ export function PayFlowCaseDetailPage() {
   const [consentError, setConsentError] = useState("");
   const [unsubOpen, setUnsubOpen] = useState(false);
   const [unsubscribeEvent, setUnsubscribeEvent] = useState<EmailUnsubscribeEvent | null>(null);
+  const [resubscribeEvent, setResubscribeEvent] = useState<EmailUnsubscribeEvent | null>(null);
+  const [senderOverride, setSenderOverride] = useState<PayflowAccountSenderOverride | null>(null);
   const [unsubscribeLoading, setUnsubscribeLoading] = useState(false);
   const [unsubscribeError, setUnsubscribeError] = useState("");
 
@@ -477,8 +481,9 @@ export function PayFlowCaseDetailPage() {
   const canViewUnsubscribe = hasPermission("view_communications");
 
   useEffect(() => {
-    if (!account || account.email_consent !== false || !canViewUnsubscribe) {
+    if (!account || !canViewUnsubscribe) {
       setUnsubscribeEvent(null);
+      setResubscribeEvent(null);
       setUnsubscribeError("");
       setUnsubscribeLoading(false);
       return;
@@ -488,11 +493,15 @@ export function PayFlowCaseDetailPage() {
     setUnsubscribeError("");
     getPayflowAccountEmailUnsubscribe(account.id)
       .then((res) => {
-        if (!cancelled) setUnsubscribeEvent(res.last_unsubscribe ?? null);
+        if (!cancelled) {
+          setUnsubscribeEvent(res.last_unsubscribe ?? null);
+          setResubscribeEvent(res.last_resubscribe ?? null);
+        }
       })
       .catch((err) => {
         if (!cancelled) {
           setUnsubscribeEvent(null);
+          setResubscribeEvent(null);
           setUnsubscribeError(
             err instanceof ApiError ? err.detail : "Failed to load unsubscribe details",
           );
@@ -505,6 +514,24 @@ export function PayFlowCaseDetailPage() {
       cancelled = true;
     };
   }, [account, canViewUnsubscribe]);
+
+  useEffect(() => {
+    if (!account) {
+      setSenderOverride(null);
+      return;
+    }
+    let cancelled = false;
+    getPayflowAccountSenderOverride(account.id)
+      .then((res) => {
+        if (!cancelled) setSenderOverride(res);
+      })
+      .catch(() => {
+        if (!cancelled) setSenderOverride(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [account]);
 
   async function handleEmailConsentToggle(next: boolean) {
     if (!account || consentBusy) return;
@@ -914,21 +941,59 @@ export function PayFlowCaseDetailPage() {
                   </p>
                   <p>
                     <span className="text-muted-foreground">Unsubscribed: </span>
-                    {formatStamp(unsubscribeEvent.unsubscribed_at)}
+                    {formatStamp(unsubscribeEvent.unsubscribed_at || unsubscribeEvent.occurred_at)}
                   </p>
                 </>
               ) : null}
             </div>
-          ) : canToggleEmailConsent ? (
-            <p className="text-[11px] font-normal text-muted-foreground">
-              Reasons are optional. The unsubscribe link is included on collection emails only when
-              this client applies Unsubscribe Option (Consent &amp; Opt-Out), or when a mandatory
-              compliance rule requires it. Opt-out is immediate.
-            </p>
-          ) : null}
+          ) : (
+            <div className="space-y-1 text-[12px] font-normal">
+              {canViewUnsubscribe && unsubscribeLoading ? (
+                <p className="text-muted-foreground">Loading email preference…</p>
+              ) : null}
+              {canViewUnsubscribe && unsubscribeError ? (
+                <p className="text-destructive">{unsubscribeError}</p>
+              ) : null}
+              {canViewUnsubscribe && resubscribeEvent ? (
+                <>
+                  <p>
+                    <span className="text-muted-foreground">Resubscribed: </span>
+                    {formatStamp(resubscribeEvent.resubscribed_at || resubscribeEvent.occurred_at)}
+                  </p>
+                  <p>
+                    <span className="text-muted-foreground">Source: </span>
+                    {unsubscribeSourceLabel(resubscribeEvent.source)}
+                  </p>
+                </>
+              ) : null}
+              {canToggleEmailConsent ? (
+                <p className="text-[11px] font-normal text-muted-foreground">
+                  Reasons are optional. The unsubscribe link is included on collection emails only when
+                  this client applies Unsubscribe Option (Consent &amp; Opt-Out), or when a mandatory
+                  compliance rule requires it. Opt-out is immediate.
+                </p>
+              ) : null}
+            </div>
+          )}
         </div>
       ),
     },
+    ...(senderOverride?.active
+      ? [
+          {
+            label: "Active From",
+            value: (
+              <div className="space-y-0.5">
+                <p>{senderOverride.current_email || "—"}</p>
+                <p className="text-[11px] font-normal text-muted-foreground">
+                  Was {senderOverride.previous_email || "—"}
+                  {senderOverride.reason_label ? `. ${senderOverride.reason_label}` : ""}
+                </p>
+              </div>
+            ),
+          },
+        ]
+      : []),
     { label: "Mobile", value: account.phone_mobile || "—" },
     { label: "Work phone", value: account.phone_work || "—" },
     { label: "Provincial / communication hold", value: yn(account.provincial_hold) },

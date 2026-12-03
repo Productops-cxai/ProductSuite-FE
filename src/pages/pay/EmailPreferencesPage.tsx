@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useParams } from "react-router-dom";
 import { ApiError } from "../../api/client";
 import {
+  resubscribeEmailPreference,
   resolveEmailPreference,
   unsubscribeEmailPreference,
   type PayflowEmailPreferencePublic,
@@ -95,41 +96,36 @@ export function EmailPreferencesPage() {
 
   async function handleUnsubscribe() {
     if (!token || busy) return;
-    const options = pref?.reason_options?.length
-      ? pref.reason_options
-      : EMAIL_UNSUBSCRIBE_REASON_OPTIONS;
-    const option = options.find((item) => item.code === selected);
-    if (!option) {
-      setError("Select one reason to unsubscribe.");
-      return;
-    }
     setBusy(true);
     setError("");
-    const note = option.code === "other" ? comment.trim() : "";
+    const note = comment.trim();
     try {
       const res = await unsubscribeEmailPreference(token, {
         source: "preference_page",
-        reasons: [option.code],
+        ...(selected ? { reasons: [selected] } : {}),
         ...(note ? { comment: note } : {}),
       });
-      const echoed = res.last_unsubscribe;
-      setPref({
-        ...res,
-        subscribed: false,
-        last_unsubscribe: {
-          id: echoed?.id ?? 0,
-          reasons: echoed?.reasons?.length ? echoed.reasons : [option.code],
-          reason_labels: echoed?.reason_labels?.length ? echoed.reason_labels : [option.label],
-          comment: echoed?.comment ?? (note || null),
-          source: echoed?.source || "preference_page",
-          review_required: Boolean(echoed?.review_required),
-          unsubscribed_at: echoed?.unsubscribed_at || new Date().toISOString(),
-        },
-      });
+      setPref({ ...res, subscribed: false });
       setSelected("");
       setComment("");
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Unsubscribe failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleResubscribe() {
+    if (!token || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await resubscribeEmailPreference(token);
+      setPref(res);
+      setSelected("");
+      setComment("");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : "Resubscribe failed");
     } finally {
       setBusy(false);
     }
@@ -154,10 +150,13 @@ export function EmailPreferencesPage() {
 
   const brand = pref?.brand_name?.trim() || "";
   const subscribed = Boolean(pref?.subscribed);
+  const collectReasons = pref?.collect_reasons !== false;
   const reasonOptions = pref?.reason_options?.length
     ? pref.reason_options
-    : EMAIL_UNSUBSCRIBE_REASON_OPTIONS;
-  const showChecklist = subscribed && reasonOptions.length > 0;
+    : collectReasons
+      ? EMAIL_UNSUBSCRIBE_REASON_OPTIONS
+      : [];
+  const showChecklist = subscribed && collectReasons && reasonOptions.length > 0;
 
   if (!subscribed) {
     return (
@@ -172,6 +171,15 @@ export function EmailPreferencesPage() {
             It may take a short time for this to take effect. You may still receive messages
             required by law, and other ways of contact are not affected.
           </p>
+          {error ? <p className="mt-3 text-[13px] font-medium text-red-600">{error}</p> : null}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleResubscribe()}
+            className="mt-5 w-full rounded-lg border border-slate-200 bg-white px-4 py-3 text-[15px] font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-60"
+          >
+            {busy ? "Working…" : "Resubscribe"}
+          </button>
         </div>
       </div>
     );
@@ -195,7 +203,9 @@ export function EmailPreferencesPage() {
 
       {showChecklist ? (
         <fieldset disabled={busy} className="mt-5">
-          <legend className="text-[14px] font-semibold text-slate-900">Select the reason</legend>
+          <legend className="text-[14px] font-semibold text-slate-900">
+            Reason <span className="font-normal text-slate-500">(optional)</span>
+          </legend>
           <div className="mt-2.5 space-y-2">
             {reasonOptions.map((option) => (
               <label
@@ -209,7 +219,6 @@ export function EmailPreferencesPage() {
                   checked={selected === option.code}
                   onChange={() => {
                     setSelected(option.code);
-                    if (option.code !== "other") setComment("");
                     setError("");
                   }}
                 />
@@ -217,20 +226,18 @@ export function EmailPreferencesPage() {
               </label>
             ))}
           </div>
-          {selected === "other" ? (
-            <label className="mt-4 block">
-              <span className="mb-1.5 block text-[14px] font-semibold text-slate-900">
-                Comments <span className="font-normal text-slate-500">(optional)</span>
-              </span>
-              <textarea
-                value={comment}
-                onChange={(event) => setComment(event.target.value)}
-                rows={3}
-                disabled={busy}
-                className="w-full resize-y rounded-lg border border-slate-200 px-3 py-2.5 text-[14px] text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:opacity-60"
-              />
-            </label>
-          ) : null}
+          <label className="mt-4 block">
+            <span className="mb-1.5 block text-[14px] font-semibold text-slate-900">
+              Comments <span className="font-normal text-slate-500">(optional)</span>
+            </span>
+            <textarea
+              value={comment}
+              onChange={(event) => setComment(event.target.value)}
+              rows={3}
+              disabled={busy}
+              className="w-full resize-y rounded-lg border border-slate-200 px-3 py-2.5 text-[14px] text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:opacity-60"
+            />
+          </label>
         </fieldset>
       ) : null}
 

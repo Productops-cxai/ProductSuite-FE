@@ -8,10 +8,11 @@ export type PayflowEmailPreferencePublic = {
   subscribed: boolean;
   email_consent?: boolean | null;
   unsubscribe_option_enabled?: boolean;
-  /** Legacy flag. The preference page always collects one reason and sends it on unsubscribe. */
+  /** When true, show the optional reason list and comment. Empty reasons are still valid. */
   collect_reasons?: boolean;
   reason_options?: EmailUnsubscribeReasonOption[];
   last_unsubscribe?: EmailUnsubscribeEvent | null;
+  last_resubscribe?: EmailUnsubscribeEvent | null;
 };
 
 export type EmailPreferenceUnsubscribeBody = {

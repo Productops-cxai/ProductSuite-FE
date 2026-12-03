@@ -150,7 +150,8 @@ const EVENT_LABELS: Record<string, string> = {
   email_bounced: "Email bounced",
   email_unsubscribed: "Unsubscribed from email",
   email_resubscribed: "Resubscribed to email",
-  unsubscribe_link_opened: "Unsubscribe link opened",
+  unsubscribe_link_clicked: "Unsubscribe link clicked",
+  unsubscribe_link_opened: "Unsubscribe link clicked",
   email_from_failover: "Email sender changed",
   sms_failed: "SMS failed",
   sms_opted_out: "Opted out of SMS",
@@ -179,7 +180,7 @@ export function eventLabel(event: PayflowAdaptiveEvent): { text: string; muted: 
     (type === "payment_link_clicked" || type === "email_clicked") &&
     clickedUrl.toLowerCase().includes("/email-preferences/")
   ) {
-    return { text: "Unsubscribe link opened", muted: true };
+    return { text: "Unsubscribe link clicked", muted: false };
   }
   let text = EVENT_LABELS[type] || (type ? type.replace(/_/g, " ") : "Activity");
   if (type === "payment_started" && typeof detail.option_type === "string") {
