@@ -1405,6 +1405,11 @@ export function BrandingSection({
   const previewSender = thirdParty
     ? c.senderName.trim() || "PayFlow Collections"
     : c.senderName.trim() || brand;
+  const previewFrom = c.emailFrom.trim()
+    ? c.emailFrom
+    : thirdParty
+      ? "PayFlow operator"
+      : "No sender email yet";
 
   function clearCropObjectUrl() {
     if (cropObjectUrlRef.current) {
@@ -1692,41 +1697,6 @@ export function BrandingSection({
           <ToggleRow label="WhatsApp" badge="Coming Later" checked={false} disabled />
         </div>
 
-        {c.channels.email && thirdParty ? (
-          <Field
-            label="Email From Address"
-            hint="Third Party sends from the PayFlow operator address on the server. Client SendGrid and multiple From addresses are not used."
-          >
-            <TextInput value="PayFlow operator (NCRi)" onChange={() => undefined} disabled />
-          </Field>
-        ) : null}
-        {c.channels.email && !thirdParty ? (
-          <Field
-            label="Primary From"
-            hint="Comes from the verified Primary sender below. This field is not edited here, and the server chooses the address used on each send."
-          >
-            <TextInput
-              value={c.emailFrom}
-              onChange={() => undefined}
-              disabled
-              placeholder="No primary sender yet"
-            />
-          </Field>
-        ) : null}
-        {!thirdParty ? (
-          <EmailSenderConfig
-            clientId={clientId}
-            emailEnabled={c.channels.email}
-            onGateChange={onSenderGateChange}
-            onRefreshClient={onRefreshClient}
-            onPrimaryChange={(email, displayName) =>
-              patchConfig({
-                emailFrom: email,
-                ...(displayName ? { senderName: c.senderName.trim() ? c.senderName : displayName } : {}),
-              })
-            }
-          />
-        ) : null}
         {c.channels.sms && (
           <Field label="SMS Sender ID">
             <TextInput
@@ -1756,9 +1726,7 @@ export function BrandingSection({
             </div>
             <div className="text-[12px]">
               <p className="font-medium text-foreground">{previewSender}</p>
-              <p className="text-muted-foreground">
-                {thirdParty ? "PayFlow operator (SENDGRID_FROM_EMAIL)" : c.emailFrom}
-              </p>
+              <p className="text-muted-foreground">{previewFrom}</p>
             </div>
           </div>
           <p className="mt-3 text-[13px] font-medium text-foreground">
@@ -1787,6 +1755,25 @@ export function BrandingSection({
           </p>
         </div>
       </div>
+
+      {c.channels.email ? (
+        <div className="lg:col-span-2">
+          <p className="text-eyebrow mb-2">Email Configuration</p>
+          <EmailSenderConfig
+            clientId={clientId}
+            emailEnabled={c.channels.email}
+            requireVerifiedPrimary={!thirdParty}
+            onGateChange={onSenderGateChange}
+            onRefreshClient={onRefreshClient}
+            onPrimaryChange={(email, displayName) =>
+              patchConfig({
+                emailFrom: email,
+                ...(displayName ? { senderName: c.senderName.trim() ? c.senderName : displayName } : {}),
+              })
+            }
+          />
+        </div>
+      ) : null}
     </div>
   );
 }
