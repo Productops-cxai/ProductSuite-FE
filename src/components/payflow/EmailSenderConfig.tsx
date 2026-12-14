@@ -55,12 +55,14 @@ function errorText(err: unknown, fallback: string): string {
   return fallback;
 }
 
-function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
+function CopyButton({ text }: { text: string }) {
   const [done, setDone] = useState(false);
   return (
     <button
       type="button"
-      className="rounded px-1.5 py-1 text-[11px] font-medium text-primary hover:bg-surface"
+      aria-label={done ? "Copied" : "Copy"}
+      title={done ? "Copied" : "Copy"}
+      className="rounded p-1 text-muted-foreground hover:bg-surface hover:text-primary"
       onClick={() => {
         void navigator.clipboard?.writeText(text).then(() => {
           setDone(true);
@@ -68,7 +70,16 @@ function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) 
         });
       }}
     >
-      {done ? "Copied" : label}
+      {done ? (
+        <svg viewBox="0 0 24 24" className="size-3.5 text-success" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M5 12.5 9.5 17 19 7" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      ) : (
+        <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2">
+          <rect x="9" y="9" width="11" height="11" rx="2" />
+          <path d="M5 15V5a2 2 0 0 1 2-2h10" strokeLinecap="round" />
+        </svg>
+      )}
     </button>
   );
 }
@@ -79,12 +90,15 @@ export function EmailSenderConfig({
   onPrimaryChange,
   onGateChange,
   onRefreshClient,
+  requireVerifiedPrimary = true,
 }: {
   clientId?: number | null;
   emailEnabled: boolean;
   onPrimaryChange?: (email: string, displayName: string | null) => void;
   onGateChange?: (gate: SenderGate | null) => void;
   onRefreshClient?: () => void;
+  /** First Party activation requires a verified Primary. Third Party can still send from the operator account. */
+  requireVerifiedPrimary?: boolean;
 }) {
   const { hasPermission } = usePayFlowAccess();
   const canEdit = hasPermission("edit_client");
@@ -104,7 +118,6 @@ export function EmailSenderConfig({
   const [confirm, setConfirm] = useState<ConfirmState>(null);
   const [editing, setEditing] = useState<PayflowSenderIdentity | "new" | null>(null);
   const [dnsFor, setDnsFor] = useState<PayflowSenderIdentity | null>(null);
-  const [showChecklist, setShowChecklist] = useState(false);
 
   const reload = useCallback(async () => {
     if (clientId == null) return;
@@ -373,16 +386,6 @@ export function EmailSenderConfig({
     }
   }
 
-  const checklist = [
-    "In the client's own SendGrid account, create an API key (Settings → API Keys) with Mail Send access. Paste it here once. PayFlow encrypts it and does not show it again.",
-    `In SendGrid, open Settings → Mail Settings → Event Webhook. Set the URL to ${webhookUrl}, enable the signed event webhook, and paste that verification key here. One PayFlow URL serves every client; the event is matched to the communication.`,
-    "Add each From address. PayFlow creates domain authentication on that client's SendGrid account.",
-    "Add the DNS records PayFlow returns at the domain host. Addresses on the same domain share one DNS setup. A different domain needs its own records.",
-    "After DNS propagates, choose Check status. PayFlow does not edit DNS at the registrar.",
-    "Set one verified address as Primary. Failover order is the backup sequence.",
-    "A SendGrid spam or unsubscribe with no successful payment moves only that account to the next From and turns that sender on. A preference-page unsubscribe stops all email. Other accounts stay on the Primary sender.",
-  ];
-
   if (clientId == null) {
     return (
       <div id="email-senders" className="rounded-lg border border-border bg-card p-4 text-[12px] text-muted-foreground">
@@ -398,7 +401,7 @@ export function EmailSenderConfig({
           <div>
             <p className="text-[13px] font-semibold text-foreground">SendGrid Integration</p>
             <p className="text-[11px] text-muted-foreground">
-              One SendGrid account per client. Every From address for this client uses that account.
+              One SendGrid account per client — shared by all sender emails.
             </p>
           </div>
           <StatusPill tone={connectionTone} dot>
@@ -411,25 +414,29 @@ export function EmailSenderConfig({
             <dd className="font-medium">{provider?.provider || "SendGrid"}</dd>
           </div>
           <div>
-            <dt className="text-muted-foreground">Last connection check</dt>
+            <dt className="text-muted-foreground">Last Connection Check</dt>
             <dd className="font-medium">
               {provider?.last_checked_at
                 ? new Date(provider.last_checked_at).toLocaleString()
                 : "—"}
             </dd>
           </div>
-          <div>
-            <dt className="text-muted-foreground">API key</dt>
-            <dd className="font-medium">{provider?.has_api_key ? "Configured" : "Not configured"}</dd>
-          </div>
-          <div>
-            <dt className="text-muted-foreground">Webhook verification key</dt>
-            <dd className="font-medium">
-              {provider?.has_webhook_verification_key ? "Configured" : "Not configured"}
-            </dd>
-          </div>
+          {configured && !rotating ? (
+            <>
+              <div>
+                <dt className="text-muted-foreground">API Key</dt>
+                <dd className="font-medium">Configured</dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">Webhook Verification Key</dt>
+                <dd className="font-medium">
+                  {provider?.has_webhook_verification_key ? "Configured" : "Not configured"}
+                </dd>
+              </div>
+            </>
+          ) : null}
           <div className="sm:col-span-2">
-            <dt className="text-muted-foreground">Event webhook URL</dt>
+            <dt className="text-muted-foreground">Event Webhook URL</dt>
             <dd className="flex min-w-0 items-center gap-1 font-mono text-[11px]">
               <span className="truncate">{webhookUrl}</span>
               <CopyButton text={webhookUrl} />
@@ -444,30 +451,34 @@ export function EmailSenderConfig({
         {(!configured || rotating) && canEdit ? (
           <div className="mt-3 space-y-3 border-t border-border pt-3">
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="API key">
+              <Field label="API Key">
                 <input
                   type="password"
                   autoComplete="off"
                   value={apiKey}
                   onChange={(event) => setApiKey(event.target.value)}
-                  placeholder={rotating ? "New API key (leave blank to keep)" : "Paste API key"}
+                  placeholder={rotating ? "New API key (leave blank to keep)" : "SG.xxxxxxxx"}
                   className="h-9 w-full rounded-md border border-border bg-card px-3 text-[13px] outline-none focus:border-primary"
                 />
               </Field>
-              <Field label="Webhook verification key">
+              <Field label="Webhook Verification Key">
                 <input
                   type="password"
                   autoComplete="off"
                   value={hookKey}
                   onChange={(event) => setHookKey(event.target.value)}
-                  placeholder={rotating ? "New verification key (leave blank to keep)" : "Signed webhook public key"}
+                  placeholder={
+                    rotating ? "New verification key (leave blank to keep)" : "Signed Event Webhook public key"
+                  }
                   className="h-9 w-full rounded-md border border-border bg-card px-3 text-[13px] outline-none focus:border-primary"
                 />
               </Field>
             </div>
             <p className="text-[11px] leading-relaxed text-muted-foreground">
-              Keys are sent once to the server and encrypted. This screen never shows them again
-              and does not keep them in browser storage.
+              In SendGrid, create an API key under <b>Settings → API Keys</b> with Mail Send access.
+              Under <b>Settings → Mail Settings → Event Webhook</b>, paste the Event Webhook URL
+              above, enable Signed Event Webhook, and copy its verification key here. Keys are sent
+              once to the server and encrypted. This screen never shows them again.
             </p>
             <div className="flex flex-wrap gap-2">
               <Btn variant="primary" onClick={() => void connect()} disabled={busy === "connect"}>
@@ -511,52 +522,40 @@ export function EmailSenderConfig({
             </Btn>
           </div>
         ) : null}
-        <button
-          type="button"
-          className="mt-3 text-[12px] font-medium text-primary hover:underline"
-          onClick={() => setShowChecklist((open) => !open)}
-        >
-          {showChecklist ? "Hide" : "Show"} client setup checklist
-        </button>
-        {showChecklist ? (
-          <ol className="mt-2 list-decimal space-y-1.5 pl-4 text-[12px] leading-relaxed text-muted-foreground">
-            {checklist.map((step) => (
-              <li key={step}>{step}</li>
-            ))}
-          </ol>
-        ) : null}
       </div>
 
       <div className="rounded-lg border border-border bg-card p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p className="text-[13px] font-semibold text-foreground">Sender email addresses</p>
+            <p className="text-[13px] font-semibold text-foreground">Sender Email Addresses</p>
             <p className="text-[11px] text-muted-foreground">
               {sorted.length} total · {sorted.filter((row) => row.verification_status === "verified").length}{" "}
               verified · {sorted.filter((row) => row.is_enabled).length} enabled
             </p>
           </div>
           {canEdit ? (
-            <Btn variant="primary" disabled={!configured} onClick={() => setEditing("new")}>
-              Add sender email
-            </Btn>
+            <button
+              type="button"
+              className="inline-flex h-9 items-center rounded-md bg-primary/10 px-3.5 text-[13px] font-semibold text-primary transition-colors hover:bg-primary/15"
+              onClick={() => {
+                if (!configured) return;
+                setEditing("new");
+              }}
+            >
+              Add Sender Email
+            </button>
           ) : null}
         </div>
         <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
-          The Primary sender is the default From. If a customer spam-reports or unsubscribes through
-          SendGrid and has no successful payment, the server may send the next email for that
-          account from the next verified sender and turn that sender on. Other accounts keep the
-          Primary. The server chooses the address at send time.
-        </p>
-        <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
-          DNS is per domain. Two addresses on the same domain share one setup.
+          PayFlow uses the Primary sender by default. Alternative verified and enabled senders are
+          selected when the Primary sender is unavailable and communication remains permitted.
         </p>
         {!configured ? (
           <p className={`mt-3 rounded-md border px-3 py-2 text-[12px] ${noticeClass("info")}`}>
             Connect SendGrid before adding sender emails.
           </p>
         ) : null}
-        {emailEnabled && configured && !verifiedPrimary ? (
+        {emailEnabled && requireVerifiedPrimary && configured && !verifiedPrimary ? (
           <p className={`mt-3 rounded-md border px-3 py-2 text-[12px] ${noticeClass("warning")}`}>
             Email is on, but there is no verified Primary sender. Activation stays blocked until
             SendGrid is connected and a verified Primary exists.
@@ -573,8 +572,8 @@ export function EmailSenderConfig({
             {notice.text}
           </p>
         ) : null}
-        {!loading && sorted.length === 0 ? (
-          <p className="mt-3 text-[12px] text-muted-foreground">No From addresses yet.</p>
+        {!loading && configured && sorted.length === 0 ? (
+          <p className="mt-3 text-[12px] text-muted-foreground">No sender emails yet.</p>
         ) : null}
         {sorted.length > 0 ? (
           <div className="mt-3 overflow-x-auto">
@@ -1043,14 +1042,17 @@ export function CaseEmailSenderPanel({
   }, [clientId]);
 
   const primary = identities.find((row) => row.is_primary) || null;
+  const sendablePrimary = identities.find(
+    (row) => row.is_primary && row.is_enabled && row.verification_status === "verified",
+  );
   const failover = comms
     .map((comm) => comm.restriction_reason || "")
     .find((reason) => /from failover/i.test(reason));
 
-  const rows: [string, string][] = thirdParty
+  const rows: [string, string][] = thirdParty && !sendablePrimary
     ? [
-        ["Sending path", "Platform operator From"],
-        ["Client sender identities", "Not used for Third Party"],
+        ["Sending path", "PayFlow operator From"],
+        ["Client SendGrid", "Not connected — operator address is used until a verified Primary exists"],
         ["Email consent", emailConsent == null ? "—" : emailConsent ? "Allowed" : "Stopped"],
       ]
     : [
@@ -1093,12 +1095,14 @@ export function ExpectedFromNote({
   const [email, setEmail] = useState<string | null>(null);
 
   useEffect(() => {
-    if (thirdParty || clientId == null) return;
+    if (clientId == null) return;
     let cancelled = false;
     listClientSenderIdentities(clientId)
       .then((res) => {
         if (cancelled) return;
-        const primary = (res.items || []).find((row) => row.is_primary && row.verification_status === "verified");
+        const primary = (res.items || []).find(
+          (row) => row.is_primary && row.is_enabled && row.verification_status === "verified",
+        );
         setEmail(primary?.email || null);
       })
       .catch(() => {
@@ -1107,15 +1111,13 @@ export function ExpectedFromNote({
     return () => {
       cancelled = true;
     };
-  }, [clientId, thirdParty]);
+  }, [clientId]);
+
+  const expected = email || (thirdParty ? "PayFlow operator address" : "No verified Primary sender");
 
   return (
     <p className="mt-2 text-[11.5px] text-muted-foreground">
-      Expected From:{" "}
-      {thirdParty
-        ? "PayFlow operator address"
-        : email || "No verified Primary sender"}
-      . Final sender selection happens on the server at send time.
+      Expected From: {expected}. Final sender selection happens on the server at send time.
     </p>
   );
 }
