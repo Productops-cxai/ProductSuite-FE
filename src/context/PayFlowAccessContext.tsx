@@ -20,6 +20,8 @@ interface PayFlowContextValue {
   roleLabel: string;
   permissions: string[];
   hasPermission: (code: string | string[]) => boolean;
+  /** Client-scoped check against access-context `permissions_by_client`. Operations Admin is allowed. */
+  hasClientPermission: (code: string, clientId?: number | null) => boolean;
   refresh: () => void;
 }
 
@@ -71,6 +73,17 @@ export function PayFlowAccessProvider({ children }: { children: ReactNode }) {
     [permissions, access?.is_operations_admin],
   );
 
+  const hasClientPermission = useCallback(
+    (code: string, clientId?: number | null) => {
+      // Platform-wide roles have an empty permissions_by_client map; BE still allows them.
+      if (access?.is_operations_admin) return true;
+      if (clientId == null) return false;
+      const held = access?.permissions_by_client?.[String(clientId)] || [];
+      return held.includes(code);
+    },
+    [access?.is_operations_admin, access?.permissions_by_client],
+  );
+
   const value = useMemo<PayFlowContextValue>(
     () => ({
       loading,
@@ -81,9 +94,10 @@ export function PayFlowAccessProvider({ children }: { children: ReactNode }) {
       roleLabel: access?.role?.name || "PayFlow User",
       permissions,
       hasPermission,
+      hasClientPermission,
       refresh: () => setTick((t) => t + 1),
     }),
-    [loading, error, access, menus, permissions, hasPermission],
+    [loading, error, access, menus, permissions, hasPermission, hasClientPermission],
   );
 
   return <PayFlowContext.Provider value={value}>{children}</PayFlowContext.Provider>;

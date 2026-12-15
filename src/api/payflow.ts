@@ -798,6 +798,7 @@ export async function testPayflowIntegration(integrationId: string) {
 
 export function listPayflowReviews(params?: {
   client_id?: number;
+  account_id?: number;
   status?: string;
   priority?: string;
   reason?: string;
@@ -812,6 +813,7 @@ export function listPayflowReviews(params?: {
 }) {
   const q = new URLSearchParams();
   if (params?.client_id != null) q.set("client_id", String(params.client_id));
+  if (params?.account_id != null) q.set("account_id", String(params.account_id));
   if (params?.status) q.set("status", params.status);
   if (params?.priority) q.set("priority", params.priority);
   if (params?.reason) q.set("reason", params.reason);
@@ -1427,12 +1429,18 @@ export function getPayflowDashboard(params?: {
   client_id?: number;
   channel?: string;
   workflow?: string;
+  /** YYYY-MM-DD. Sent only with date_range=custom. */
+  date_from?: string;
+  /** YYYY-MM-DD. Sent only with date_range=custom. */
+  date_to?: string;
 }) {
   const q = new URLSearchParams();
   if (params?.date_range) q.set("date_range", params.date_range);
   if (params?.client_id != null) q.set("client_id", String(params.client_id));
   if (params?.channel) q.set("channel", params.channel);
   if (params?.workflow) q.set("workflow", params.workflow);
+  if (params?.date_from) q.set("date_from", params.date_from);
+  if (params?.date_to) q.set("date_to", params.date_to);
   const qs = q.toString();
   return apiRequest<PayflowDashboardResponse>(`/payflow/dashboard${qs ? `?${qs}` : ""}`);
 }
