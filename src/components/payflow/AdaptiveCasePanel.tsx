@@ -50,6 +50,13 @@ import {
   TextInput,
 } from "./lovable/payflow-ui";
 
+const ACCESS_DENIED_MESSAGE =
+  "Your account doesn’t have permission to access this section. If you believe you should have access, please contact your administrator.";
+
+function isForbidden(err: unknown) {
+  return err instanceof ApiError && err.status === 403;
+}
+
 type ModifyChoice = PayflowAdaptiveModifyPayload["action"];
 
 const MODIFY_CHOICES: { value: ModifyChoice; label: string }[] = [
@@ -65,7 +72,9 @@ type Props = {
   accountId: number;
   clientId?: number | null;
   run: PayflowWorkflowRun | null;
-  canEdit: boolean;
+  canApprove: boolean;
+  canModify: boolean;
+  canReassess: boolean;
   customerLanguage?: string | null;
   emailConsent?: boolean | null;
   eligibility?: PayflowCommunicationEligibility | null;
@@ -218,7 +227,9 @@ export function AdaptiveCasePanel({
   accountId,
   clientId,
   run,
-  canEdit,
+  canApprove,
+  canModify,
+  canReassess,
   customerLanguage,
   emailConsent,
   eligibility,
@@ -232,6 +243,7 @@ export function AdaptiveCasePanel({
   const [reassessing, setReassessing] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [accessDenied, setAccessDenied] = useState(false);
   const [modifying, setModifying] = useState(false);
   const [choice, setChoice] = useState<ModifyChoice>("keep_plan");
   const [followUpStepId, setFollowUpStepId] = useState("");
@@ -294,9 +306,10 @@ export function AdaptiveCasePanel({
 
   async function runDecision(kind: "approve" | "reject") {
     const current = primaryDecision(snapshot?.decisions);
-    if (!current || current.mode !== "waiting" || busy) return;
+    if (!current || current.mode !== "waiting" || busy || !canApprove) return;
     setBusy(true);
     setError("");
+    setAccessDenied(false);
     setNotice("");
     try {
       const payload = note.trim() ? { note: note.trim() } : {};
@@ -306,7 +319,9 @@ export function AdaptiveCasePanel({
           : await rejectAdaptiveDecision(current.decision.id, payload);
       await afterDecision(updated);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
+      if (isForbidden(err)) {
+        setAccessDenied(true);
+      } else if (err instanceof ApiError && err.status === 409) {
         setNotice("This decision is no longer waiting. The card has been refreshed.");
         try {
           await reload();
@@ -323,7 +338,7 @@ export function AdaptiveCasePanel({
 
   async function submitModify() {
     const current = primaryDecision(snapshot?.decisions);
-    if (!current || current.mode !== "waiting" || busy || !snapshot) return;
+    if (!current || current.mode !== "waiting" || busy || !snapshot || !canModify) return;
     const payload: PayflowAdaptiveModifyPayload = { action: choice };
     if (note.trim()) payload.note = note.trim();
     if (choice === "use_follow_up") {
@@ -349,12 +364,15 @@ export function AdaptiveCasePanel({
     if (choice === "switch_channel") payload.channel = channel;
     setBusy(true);
     setError("");
+    setAccessDenied(false);
     setNotice("");
     try {
       const updated = await modifyAdaptiveDecision(current.decision.id, payload);
       await afterDecision(updated);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
+      if (isForbidden(err)) {
+        setAccessDenied(true);
+      } else if (err instanceof ApiError && err.status === 409) {
         setNotice("This decision is no longer waiting. The card has been refreshed.");
         setModifying(false);
         try {
@@ -371,9 +389,10 @@ export function AdaptiveCasePanel({
   }
 
   async function reassess() {
-    if (!run || reassessing || !snapshot) return;
+    if (!run || reassessing || !snapshot || !canReassess) return;
     setReassessing(true);
     setError("");
+    setAccessDenied(false);
     setNotice("Reassessing…");
     const startedAt = snapshot.last_reassessed_at || "";
     const startedDecision = snapshot.decisions?.[0]?.id;
@@ -392,7 +411,11 @@ export function AdaptiveCasePanel({
       setNotice("Reassessment finished. The latest decision is on the card.");
     } catch (err) {
       setNotice("");
-      setError(err instanceof ApiError ? err.detail : "Could not reassess this plan.");
+      if (isForbidden(err)) {
+        setAccessDenied(true);
+      } else {
+        setError(err instanceof ApiError ? err.detail : "Could not reassess this plan.");
+      }
     } finally {
       setReassessing(false);
     }
@@ -464,6 +487,12 @@ export function AdaptiveCasePanel({
         </dl>
 
         {notice ? <p className="mt-3 text-[12.5px] text-muted-foreground">{notice}</p> : null}
+        {accessDenied ? (
+          <div className="mt-3 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2.5" role="alert">
+            <p className="text-[13px] font-semibold text-foreground">Access denied</p>
+            <p className="mt-1 text-[12.5px] leading-relaxed text-muted-foreground">{ACCESS_DENIED_MESSAGE}</p>
+          </div>
+        ) : null}
         {error ? <p className="mt-3 text-[12.5px] text-destructive">{error}</p> : null}
 
         <div className="mt-4 rounded-lg border border-border/70 p-3">
@@ -558,26 +587,26 @@ export function AdaptiveCasePanel({
                     AI decision · supervised client · Approve, modify or reject before the planned message is due.
                   </p>
                   <Field label="Note" hint="Optional. Stored with the decision.">
-                    <TextArea value={note} onChange={setNote} disabled={!canEdit || busy} rows={2} />
+                    <TextArea value={note} onChange={setNote} disabled={(!canApprove && !canModify) || busy} rows={2} />
                   </Field>
-                  {canEdit ? (
-                    <div className="flex flex-wrap gap-2">
-                      <Btn variant="primary" disabled={busy} onClick={() => void runDecision("approve")}>
-                        Approve
-                      </Btn>
-                      <Btn disabled={busy} onClick={() => setModifying((open) => !open)}>
-                        Modify
-                      </Btn>
-                      <Btn variant="danger" disabled={busy} onClick={() => void runDecision("reject")}>
-                        Reject
-                      </Btn>
-                    </div>
-                  ) : (
-                    <p className="text-[12px] text-muted-foreground">
-                      You can view this decision. Changing it needs permission to edit workflows.
-                    </p>
-                  )}
-                  {modifying && canEdit ? (
+                  <div className="flex flex-wrap gap-2">
+                    <Btn variant="primary" disabled={!canApprove || busy} onClick={() => void runDecision("approve")}>
+                      Approve
+                    </Btn>
+                    <Btn
+                      disabled={!canModify || busy}
+                      onClick={() => {
+                        if (!canModify) return;
+                        setModifying((open) => !open);
+                      }}
+                    >
+                      Modify
+                    </Btn>
+                    <Btn variant="danger" disabled={!canApprove || busy} onClick={() => void runDecision("reject")}>
+                      Reject
+                    </Btn>
+                  </div>
+                  {modifying && canModify ? (
                     <div className="space-y-3 rounded-lg border border-border/70 p-3">
                       <Field label="Change to">
                         <SelectInput
@@ -748,7 +777,7 @@ export function AdaptiveCasePanel({
 
         {showReassess ? (
           <div className="mt-4 border-t border-border/60 pt-3">
-            <Btn disabled={!canEdit || reassessing || busy} onClick={() => void reassess()}>
+            <Btn disabled={!canReassess || reassessing || busy} onClick={() => void reassess()}>
               {reassessing ? "Reassessing…" : "Reassess Plan"}
             </Btn>
             <p className="mt-2 text-[11.5px] text-muted-foreground">
