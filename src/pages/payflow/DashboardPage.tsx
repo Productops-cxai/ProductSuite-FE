@@ -62,12 +62,25 @@ export function PayFlowDashboardPage() {
   const [channel, setChannel] = useState("all");
   const [funnelClientId, setFunnelClientId] = useState("all");
   const [funnelDate, setFunnelDate] = useState("today");
+  const [funnelDateFrom, setFunnelDateFrom] = useState("");
+  const [funnelDateTo, setFunnelDateTo] = useState("");
   const [funnelChannel, setFunnelChannel] = useState("all");
   const [funnelWorkflow, setFunnelWorkflow] = useState("all");
   const [funnelExpanded, setFunnelExpanded] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    const range = funnelDate || dateRange;
+    if (range === "custom" && !funnelDateFrom && !funnelDateTo) {
+      setLoading(false);
+      setError("");
+      return;
+    }
+    if (range === "custom" && funnelDateFrom && funnelDateTo && funnelDateFrom > funnelDateTo) {
+      setLoading(false);
+      setError("The start date must be on or before the end date.");
+      return;
+    }
     setLoading(true);
     setError("");
     const effectiveClient =
@@ -75,10 +88,12 @@ export function PayFlowDashboardPage() {
     const effectiveChannel =
       funnelChannel !== "all" ? funnelChannel : channel !== "all" ? channel : null;
     getPayflowDashboard({
-      date_range: funnelDate || dateRange,
+      date_range: range,
       client_id: effectiveClient ? Number(effectiveClient) : undefined,
       channel: effectiveChannel || undefined,
       workflow: funnelWorkflow !== "all" ? funnelWorkflow : undefined,
+      date_from: range === "custom" ? funnelDateFrom || undefined : undefined,
+      date_to: range === "custom" ? funnelDateTo || undefined : undefined,
     })
       .then((res) => {
         if (cancelled) return;
@@ -99,7 +114,17 @@ export function PayFlowDashboardPage() {
     return () => {
       cancelled = true;
     };
-  }, [dateRange, clientId, channel, funnelClientId, funnelDate, funnelChannel, funnelWorkflow]);
+  }, [
+    dateRange,
+    clientId,
+    channel,
+    funnelClientId,
+    funnelDate,
+    funnelDateFrom,
+    funnelDateTo,
+    funnelChannel,
+    funnelWorkflow,
+  ]);
 
   // Keep top filters and funnel filters loosely synced when top bar changes.
   useEffect(() => {
@@ -254,10 +279,41 @@ export function PayFlowDashboardPage() {
             onChange={setFunnelDate}
             options={[
               { value: "today", label: "Today" },
+              { value: "yesterday", label: "Yesterday" },
               { value: "7d", label: "Last 7 days" },
+              { value: "this_month", label: "This Month" },
               { value: "30d", label: "Last 30 days" },
+              { value: "custom", label: "Custom Range" },
             ]}
           />
+          {funnelDate === "custom" ? (
+            <div className="flex h-9 w-full min-w-0 items-center gap-2 rounded-md border border-slate-200 bg-white px-2.5 shadow-card dark:border-slate-600 dark:bg-slate-900 xl:w-auto">
+              <label className="flex min-w-0 items-center gap-1.5">
+                <span className="shrink-0 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  From
+                </span>
+                <input
+                  type="date"
+                  value={funnelDateFrom}
+                  aria-label="Custom range start"
+                  onChange={(e) => setFunnelDateFrom(e.target.value)}
+                  className="min-w-0 bg-transparent text-[13px] text-slate-900 outline-none dark:text-slate-100"
+                />
+              </label>
+              <label className="flex min-w-0 items-center gap-1.5">
+                <span className="shrink-0 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  To
+                </span>
+                <input
+                  type="date"
+                  value={funnelDateTo}
+                  aria-label="Custom range end"
+                  onChange={(e) => setFunnelDateTo(e.target.value)}
+                  className="min-w-0 bg-transparent text-[13px] text-slate-900 outline-none dark:text-slate-100"
+                />
+              </label>
+            </div>
+          ) : null}
           <FilterSelect
             label="Channel"
             value={funnelChannel}
@@ -275,6 +331,11 @@ export function PayFlowDashboardPage() {
             options={workflowOptions}
           />
         </FilterBar>
+        {funnelDate === "custom" && !funnelDateFrom && !funnelDateTo ? (
+          <p className="mb-3 text-[12px] text-slate-500 dark:text-slate-400">
+            Choose a from date, a to date, or both.
+          </p>
+        ) : null}
         {data.funnel.length === 0 ? (
           <p className="px-1 py-6 text-center text-[13px] text-slate-500 dark:text-slate-400">
             No communication activity for this filter scope.

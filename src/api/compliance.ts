@@ -200,3 +200,39 @@ export async function previewActiveComplianceRules(country: string, state?: stri
   const broader = countryWide.rules.filter((rule) => !rule.state && !seen.has(rule.id));
   return [...scoped.rules, ...broader];
 }
+
+export interface ComplianceAuditEntry {
+  id: number;
+  entity_type: string | null;
+  entity_id: number | null;
+  rule_id: number | null;
+  rule_name: string | null;
+  client_id: number | null;
+  account_id: number | null;
+  event: string | null;
+  reason: string | null;
+  before: unknown;
+  after: unknown;
+  approval: string | null;
+  by: string | null;
+  at: string | null;
+}
+
+export interface ComplianceAuditList {
+  audit: ComplianceAuditEntry[];
+  total: number;
+}
+
+export interface ComplianceAuditParams {
+  rule_id?: number;
+  entity_type?: string;
+  client_id?: number;
+  account_id?: number;
+  limit?: number;
+  offset?: number;
+}
+
+/** Operations Admin audit log (`GET /payflow/compliance/audit`). */
+export function listComplianceAudit(params: ComplianceAuditParams = {}) {
+  return apiRequest<ComplianceAuditList>(`/payflow/compliance/audit${query(params)}`);
+}

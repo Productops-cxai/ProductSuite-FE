@@ -313,7 +313,7 @@ type TimelineEvent = {
 
 export function PayFlowCaseDetailPage() {
   const { accountId } = useParams<{ accountId: string }>();
-  const { hasPermission } = usePayFlowAccess();
+  const { hasPermission, hasClientPermission } = usePayFlowAccess();
   const [account, setAccount] = useState<PayflowAccount | null>(null);
   const [reviews, setReviews] = useState<PayflowReview[]>([]);
   const [comms, setComms] = useState<PayflowCommunication[]>([]);
@@ -408,8 +408,7 @@ export function PayFlowCaseDetailPage() {
     // Soft-fail each side-load independently so one 403 does not wipe the rest.
     Promise.all([
       listPayflowReviews({
-        client_id: account.client_id,
-        search: account.account_reference,
+        account_id: account.id,
         sort_by: "created_at",
         sort_dir: "desc",
       }).catch(() => ({ reviews: [] })),
@@ -1266,7 +1265,15 @@ export function PayFlowCaseDetailPage() {
             accountId={account.id}
             clientId={account.client_id}
             run={execution}
-            canEdit={hasPermission("create_edit_workflows")}
+            canApprove={hasClientPermission("approve_human_reviews", account.client_id)}
+            canModify={
+              hasClientPermission("approve_human_reviews", account.client_id) &&
+              hasClientPermission("modify_guide_ai_recommendation", account.client_id)
+            }
+            canReassess={hasClientPermission(
+              "modify_guide_ai_recommendation",
+              account.client_id,
+            )}
             customerLanguage={account.language}
             emailConsent={account.email_consent}
             eligibility={eligibility}
