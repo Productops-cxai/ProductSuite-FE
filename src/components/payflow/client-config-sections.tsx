@@ -1225,7 +1225,7 @@ export function DataSourceSection({ draft, patchConfig, readOnly }: SectionProps
   useEffect(() => clearConnectTimer, []);
 
   const select = (source: DataSourceLabel) => {
-    if (readOnly) return;
+    if (readOnly || source === "ACE") return;
     clearConnectTimer();
     patchConfig({
       dataSource: source,
@@ -1261,8 +1261,7 @@ export function DataSourceSection({ draft, patchConfig, readOnly }: SectionProps
           title="ACE"
           description="PayFlow receives customer and account records from the ACE collection platform."
           selected={dataSource === "ACE"}
-          disabled={readOnly}
-          onSelect={() => select("ACE")}
+          disabled
         />
       </div>
 
