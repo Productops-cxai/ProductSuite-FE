@@ -24,6 +24,7 @@ import {
   draftToUpdatePayload,
   emptyDraft,
   generalConfigIssues,
+  operationalSourceFromDetail,
   postalCodeConfigIssues,
   retentionDaysIssue,
   type ClientDraft,
@@ -125,6 +126,7 @@ const CONFIG_FIELD_KEYS: Record<
   ],
   "Data Source": [
     "data_source_type",
+    "source_system",
     "connection_status",
     "crm_client_number",
     "integration_ref",
@@ -643,15 +645,20 @@ export function PayFlowClientDetailPage() {
         ) : null}
         <StatusPill
           tone={
-            (detail.data_source_type || "").toLowerCase() === "file" ||
+            operationalSourceFromDetail(detail) &&
             (detail.connection_status || "").toLowerCase() === "connected"
               ? "info"
-              : "warning"
+              : (detail.added_through || "").toLowerCase() === "file_upload" &&
+                  (detail.data_source_type || "").toLowerCase() === "file"
+                ? "info"
+                : "warning"
           }
         >
-          {(detail.data_source_type || "").toLowerCase() === "file"
-            ? "Daily file"
-            : (detail.data_source_type || "").toUpperCase() || "No data source"}
+          {operationalSourceFromDetail(detail) ||
+            ((detail.added_through || "").toLowerCase() === "file_upload" &&
+            (detail.data_source_type || "").toLowerCase() === "file"
+              ? "File upload"
+              : "No data source")}
         </StatusPill>
         <StatusPill>Supervisor: {supervisorLabel}</StatusPill>
       </div>
@@ -873,32 +880,32 @@ export function PayFlowClientDetailPage() {
               <OverviewCard
                 title="Data Source"
                 tone={
-                  (detail.data_source_type || "").toLowerCase() === "file" ||
-                  (detail.connection_status || "").toLowerCase() === "connected"
+                  (operationalSourceFromDetail(detail) &&
+                    (detail.connection_status || "").toLowerCase() === "connected") ||
+                  ((detail.added_through || "").toLowerCase() === "file_upload" &&
+                    (detail.data_source_type || "").toLowerCase() === "file")
                     ? "success"
                     : "warning"
                 }
                 status={
-                  (detail.data_source_type || "").toLowerCase() === "file"
-                    ? "Ready for file intake"
-                    : detail.connection_status_label || "Not Connected"
+                  operationalSourceFromDetail(detail)
+                    ? detail.connection_status_label || "Not Connected"
+                    : (detail.added_through || "").toLowerCase() === "file_upload" &&
+                        (detail.data_source_type || "").toLowerCase() === "file"
+                      ? "Ready for file intake"
+                      : "Not selected"
                 }
-                lines={[
-                  (detail.data_source_type || "").toLowerCase() === "file"
-                    ? "Daily file"
-                    : detail.data_source_type?.toUpperCase() || "No source selected",
-                  `Last file: ${
-                    detail.updated_at
-                      ? new Date(detail.updated_at).toLocaleString(undefined, {
-                          day: "2-digit",
-                          month: "short",
-                          year: "numeric",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })
-                      : "—"
-                  }`,
-                ]}
+                lines={
+                  operationalSourceFromDetail(detail)
+                    ? [
+                        operationalSourceFromDetail(detail) || "CRM",
+                        `${detail.environment || "Sandbox"} · ${detail.sync_frequency || "Every 15 minutes"}`,
+                      ]
+                    : (detail.added_through || "").toLowerCase() === "file_upload" &&
+                        (detail.data_source_type || "").toLowerCase() === "file"
+                      ? ["File upload", "Accounts arrive from the uploaded file"]
+                      : ["No source selected", "Choose CRM or ACE"]
+                }
                 onClick={() => goSetupTarget("Data Source")}
               />
               <OverviewCard

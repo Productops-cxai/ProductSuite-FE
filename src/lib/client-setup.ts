@@ -1,6 +1,7 @@
 import {
   brandingConfigIssues,
   generalConfigIssues,
+  operationalSourceFromDetail,
   type ClientDraft,
 } from "../components/payflow/client-config-sections";
 import type { SenderGate } from "./sender-attribution";
@@ -231,8 +232,12 @@ export function buildActivationChecks(detail: PayflowClientDetail): SetupCheck[]
   const govCount = (detail.governance_rules || []).length;
   const ds = (detail.data_source_type || "").toLowerCase();
   const conn = (detail.connection_status || "").toLowerCase();
-  const sourceSelected = ds === "file" || ds === "crm";
-  const sourceReady = ds === "file" || (ds === "crm" && conn === "connected");
+  const added = (detail.added_through || "").toLowerCase();
+  const sourceLabel = operationalSourceFromDetail(detail);
+  // Uploaded clients keep file intake. Add Client must choose and connect CRM or ACE.
+  const fileUploadReady = ds === "file" && added === "file_upload";
+  const sourceSelected = Boolean(sourceLabel) || fileUploadReady;
+  const sourceReady = fileUploadReady || (Boolean(sourceLabel) && conn === "connected");
   const brandingOk = stepIsComplete(
     detail.onboarding?.steps?.find((s) => s.key === "branding"),
   );
@@ -256,16 +261,18 @@ export function buildActivationChecks(detail: PayflowClientDetail): SetupCheck[]
     {
       label: "Data source selected",
       done: sourceSelected,
-      detail: ds === "file" ? "Daily file" : ds === "crm" ? "CRM" : "Not selected",
+      detail: sourceLabel || (fileUploadReady ? "File upload" : "Not selected"),
       required: true,
     },
     {
       label: "Data source connected",
       done: sourceReady,
       detail:
-        ds === "file"
+        fileUploadReady
           ? "Ready for file intake"
-          : detail.connection_status_label || detail.connection_status || "Not Connected",
+          : sourceLabel
+            ? detail.connection_status_label || detail.connection_status || "Not Connected"
+            : "Not selected",
       required: true,
     },
     {

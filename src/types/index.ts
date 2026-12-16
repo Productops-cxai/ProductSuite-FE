@@ -458,6 +458,9 @@ export interface PayflowClient {
   ai_mode?: string | null;
   ai_mode_label?: string | null;
   data_source_type?: string | null;
+  /** Upstream system for this client: crm | ace. */
+  source_system?: string | null;
+  source_system_label?: string | null;
   connection_status?: string | null;
   connection_status_label?: string | null;
   supervisors?: PayflowClientSupervisor[];

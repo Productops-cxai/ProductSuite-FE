@@ -216,6 +216,8 @@ export interface UpdatePayflowClientPayload {
   category?: string;
   ai_mode?: string;
   data_source_type?: string | null;
+  /** crm | ace. Sent together with data_source_type when CRM or ACE is selected. */
+  source_system?: string | null;
   connection_status?: string;
   crm_system_name?: string;
   integration_ref?: string;

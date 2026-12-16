@@ -37,7 +37,10 @@ export type ConnectionLabel =
   | "Connection Failed";
 export type MappingStatusLabel = "Mapped" | "Needs Attention" | "Unmapped" | "Validated";
 
-export type DataSourceLabel = "CRM" | "File";
+export type DataSourceLabel = "CRM" | "ACE";
+
+export const DATA_SOURCE_ENVIRONMENTS = ["Sandbox", "Production"] as const;
+export const DATA_SOURCE_SYNC_FREQUENCIES = ["Every 15 minutes", "Hourly", "Daily"] as const;
 
 export interface ClientDraftConfig {
   code: string;
@@ -284,6 +287,47 @@ export function connectionTone(state: ConnectionLabel): Tone {
   }
 }
 
+/** Saved operational source. File intake is not a CRM/ACE selection. */
+export function operationalSourceFromDetail(detail: {
+  data_source_type?: string | null;
+  source_system?: string | null;
+  source_system_label?: string | null;
+}): DataSourceLabel | null {
+  if ((detail.data_source_type || "").toLowerCase() !== "crm") return null;
+  const system = `${detail.source_system || ""} ${detail.source_system_label || ""}`.toLowerCase();
+  return system.includes("ace") ? "ACE" : "CRM";
+}
+
+export function connectionFromDetail(
+  label?: string | null,
+  status?: string | null,
+): ConnectionLabel {
+  const raw = `${label || ""} ${status || ""}`.toLowerCase().replace(/_/g, " ");
+  if (raw.includes("fail")) return "Connection Failed";
+  if (raw.includes("not connected")) return "Not Connected";
+  if (raw.includes("connecting")) return "Connecting";
+  if (raw.includes("connected")) return "Connected";
+  return "Not Connected";
+}
+
+export function connectionToApi(label: ConnectionLabel): string {
+  switch (label) {
+    case "Connecting":
+      return "connecting";
+    case "Connected":
+      return "connected";
+    case "Connection Failed":
+      return "connection_failed";
+    default:
+      return "not_connected";
+  }
+}
+
+function optionsWithCurrent(options: readonly string[], current: string): string[] {
+  if (current && !options.includes(current)) return [current, ...options];
+  return [...options];
+}
+
 export function mappingSummary(config: ClientDraftConfig) {
   return {
     mapped: config.mappings.filter((m) => m.status === "Mapped" || m.status === "Validated").length,
@@ -302,8 +346,8 @@ export function emptyDraft(): ClientDraft {
       code: "",
       clientType: "Third Party",
       useCase: "Collections",
-      dataSource: "File",
-      connection: "Connected",
+      dataSource: null,
+      connection: "Not Connected",
       environment: "Sandbox",
       syncFrequency: "Every 15 minutes",
       crmClientNumber: "",
@@ -350,6 +394,9 @@ export function draftFromDetail(
     client_type_label?: string | null;
     ai_mode_label?: string | null;
     data_source_type?: string | null;
+    source_system?: string | null;
+    source_system_label?: string | null;
+    connection_status?: string | null;
     connection_status_label?: string | null;
     crm_client_number?: string | null;
     contact_name?: string | null;
@@ -401,8 +448,11 @@ export function draftFromDetail(
       code: detail.code || "",
       clientType: (detail.client_type_label as ClientTypeLabel) || "Third Party",
       useCase: "Collections",
-      dataSource: "File",
-      connection: "Connected",
+      dataSource: operationalSourceFromDetail(detail),
+      connection:
+        (detail.data_source_type || "").toLowerCase() === "crm"
+          ? connectionFromDetail(detail.connection_status_label, detail.connection_status)
+          : "Not Connected",
       environment: detail.environment || "Sandbox",
       syncFrequency: detail.sync_frequency || "Every 15 minutes",
       crmClientNumber: detail.crm_client_number || "",
@@ -448,7 +498,7 @@ export function draftFromDetail(
 }
 
 export function draftToUpdatePayload(draft: ClientDraft) {
-  // Phase-1: only daily file intake on clients; CRM catalog is system-wide.
+  const source = draft.config.dataSource;
   return {
     name: draft.name.trim(),
     code: draft.config.code.trim(),
@@ -456,8 +506,15 @@ export function draftToUpdatePayload(draft: ClientDraft) {
     business_domain: "Collections",
     industry: draft.industry.trim() || undefined,
     ai_mode: draft.aiMode,
-    data_source_type: "file",
-    connection_status: "Connected",
+    // CRM and ACE are operational connections. Omit until one is chosen so a
+    // file-upload client is not rewritten on an unrelated save.
+    ...(source
+      ? {
+          data_source_type: "crm" as const,
+          source_system: source === "ACE" ? ("ace" as const) : ("crm" as const),
+          connection_status: connectionToApi(draft.config.connection),
+        }
+      : {}),
     crm_client_number: draft.config.crmClientNumber.trim() || undefined,
     // Empty text is sent as "": the API clears the stored value on "" and ignores a
     // missing key, so leaving these out meant a cleared box was never saved.
@@ -1152,39 +1209,109 @@ export function ProfileSection({ draft, patch, patchConfig, readOnly }: SectionP
   );
 }
 
-/* ---------------- Data source (daily file only for now) ---------------- */
+/* ---------------- Data source (CRM or ACE) ---------------- */
 
-export function DataSourceSection({ readOnly }: SectionProps) {
+export function DataSourceSection({ draft, patchConfig, readOnly }: SectionProps) {
+  const { dataSource, connection } = draft.config;
+  const connectTimer = useRef<number | null>(null);
+
+  const clearConnectTimer = () => {
+    if (connectTimer.current != null) {
+      window.clearTimeout(connectTimer.current);
+      connectTimer.current = null;
+    }
+  };
+
+  useEffect(() => clearConnectTimer, []);
+
+  const select = (source: DataSourceLabel) => {
+    if (readOnly) return;
+    clearConnectTimer();
+    patchConfig({
+      dataSource: source,
+      connection: source === dataSource ? connection : "Not Connected",
+    });
+  };
+
+  const test = () => {
+    if (readOnly || !dataSource || connection === "Connecting") return;
+    clearConnectTimer();
+    patchConfig({ connection: "Connecting" });
+    connectTimer.current = window.setTimeout(() => {
+      connectTimer.current = null;
+      patchConfig({ connection: "Connected" });
+    }, 900);
+  };
+
   return (
     <div className="space-y-4">
       <p className="text-[13px] text-muted-foreground">
-        Clients receive account and reminder data through daily file upload. CRM field mapping
-        is configured once under System Mapping (not per client).
+        Where will PayFlow receive customer and account data for this client? One primary
+        operational source only.
       </p>
-      <div className="grid gap-3 sm:grid-cols-2 max-w-3xl">
-        <ChoiceCard
-          title="Daily file"
-          description="Upload daily account files linked by client_code (Canaccede Client Number usually carries that code). sub_client_code is optional — leave blank for parent-level accounts."
-          selected
-          disabled={readOnly}
-        />
+      <div className="grid gap-3 sm:grid-cols-2">
         <ChoiceCard
           title="CRM"
-          description="Direct CRM connection — coming later. Use System Mapping for the global CRM → PayFlow field catalog."
-          selected={false}
-          badge="Coming later"
-          disabled
+          description="PayFlow receives customer and account records from the client's CRM system."
+          selected={dataSource === "CRM"}
+          disabled={readOnly}
+          onSelect={() => select("CRM")}
+        />
+        <ChoiceCard
+          title="ACE"
+          description="PayFlow receives customer and account records from the ACE collection platform."
+          selected={dataSource === "ACE"}
+          disabled={readOnly}
+          onSelect={() => select("ACE")}
         />
       </div>
 
-      <div className="rounded-lg border border-border bg-surface p-4">
-        <p className="text-[13px] font-semibold text-foreground">Daily file intake</p>
-        <p className="mt-1 text-[12px] text-muted-foreground">
-          Create the client (sub-clients / portfolios optional), then upload daily files from Cases /
-          Imports. Accounts without a sub-client attach to the parent client. Global CRM → PayFlow
-          field mapping lives under Administration → System Mapping.
-        </p>
-      </div>
+      {dataSource && (
+        <div className="rounded-lg border border-border bg-surface p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-[13px] font-semibold text-foreground">{dataSource} connection</p>
+              <p className="text-[11px] text-muted-foreground">
+                Connection details are confirmed with the client during technical setup.
+              </p>
+            </div>
+            <StatusPill tone={connectionTone(connection)}>{connection}</StatusPill>
+          </div>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <Field label="Environment">
+              <SelectInput
+                value={draft.config.environment}
+                options={optionsWithCurrent(DATA_SOURCE_ENVIRONMENTS, draft.config.environment)}
+                onChange={(environment) => patchConfig({ environment })}
+                disabled={readOnly}
+              />
+            </Field>
+            <Field label="Sync Frequency">
+              <SelectInput
+                value={draft.config.syncFrequency}
+                options={optionsWithCurrent(DATA_SOURCE_SYNC_FREQUENCIES, draft.config.syncFrequency)}
+                onChange={(syncFrequency) => patchConfig({ syncFrequency })}
+                disabled={readOnly}
+              />
+            </Field>
+          </div>
+          <div className="mt-3 flex gap-2">
+            <Btn onClick={test} disabled={readOnly || connection === "Connecting"}>
+              Test Connection
+            </Btn>
+            <Btn
+              variant="ghost"
+              onClick={() => {
+                clearConnectTimer();
+                patchConfig({ connection: "Connection Failed" });
+              }}
+              disabled={readOnly}
+            >
+              Simulate failure
+            </Btn>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
