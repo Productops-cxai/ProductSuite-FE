@@ -120,6 +120,11 @@ export function PayFlowClientNewPage() {
   issues.push(...postalIssues);
   issues.push(...brandingIssues);
   if (draft.supervisorUserIds.length === 0) issues.push("Assign at least one supervisor");
+  if (!draft.config.dataSource) {
+    issues.push("Select CRM or ACE as the primary data source");
+  } else if (draft.config.connection !== "Connected") {
+    issues.push(`Connect the ${draft.config.dataSource} data source before activation`);
+  }
 
   async function ensureDraftSaved(): Promise<number> {
     const payload = draftToUpdatePayload(draft);
@@ -292,7 +297,9 @@ export function PayFlowClientNewPage() {
           <div className="flex flex-wrap gap-2">
             <StatusPill tone="success">Active</StatusPill>
             <StatusPill tone="info">{draft.aiMode}</StatusPill>
-            <StatusPill>Daily file data source</StatusPill>
+            <StatusPill>
+              {draft.config.dataSource ? `${draft.config.dataSource} data source` : "No data source"}
+            </StatusPill>
             <StatusPill>Supervisors: {supervisorNames.join(", ") || "None"}</StatusPill>
           </div>
           <div className="mt-4 flex flex-wrap gap-2">
@@ -429,8 +436,15 @@ export function PayFlowClientNewPage() {
               />
               <ReviewBlock
                 title="Data Source"
-                rows={["Daily file", "Ready for file intake"]}
-                tone={connectionTone("Connected")}
+                rows={
+                  draft.config.dataSource
+                    ? [
+                        draft.config.dataSource,
+                        `${draft.config.connection} · ${draft.config.environment} · ${draft.config.syncFrequency}`,
+                      ]
+                    : ["Not selected", "Choose CRM or ACE"]
+                }
+                tone={connectionTone(draft.config.dataSource ? draft.config.connection : "Not Connected")}
               />
               <ReviewBlock
                 title="Branding & Channels"
