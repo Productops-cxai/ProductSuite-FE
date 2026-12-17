@@ -10,6 +10,7 @@ import {
   updatePayflowRole,
 } from "../../api/payflow";
 import { PermissionPicker } from "../../components/payflow/PermissionPicker";
+import { COLLECTION_AGENT_ALLOWED, COLLECTION_AGENT_CODE } from "../../lib/collection-agent";
 import {
   Btn,
   DataTable,
@@ -665,6 +666,7 @@ function RolePermissionsInline({
 
   // Only Ops Admin may edit; platform-wide is always view-only.
   const editable = canEdit && role.scope === "client_scoped";
+  const collectionAgent = role.code === COLLECTION_AGENT_CODE;
   const allCodes = groups.flatMap((g) => g.permissions.map((p) => p.code));
   const selected =
     role.scope === "platform_wide" ? allCodes : (ticked ?? role.permission_codes ?? []);
@@ -678,6 +680,9 @@ function RolePermissionsInline({
           : canEdit
             ? "Users with this role inherit these permissions inside their assigned clients."
             : "View-only — only Operations Admin can change role permissions."}
+        {collectionAgent
+          ? " Collection Agent can only receive the operational permissions shown as available. Configuration, governance, user management and the AI audit trail stay off."
+          : ""}
       </p>
       {editable && role.user_count > 0 && (
         <p className="mb-3 rounded-lg border border-warning/40 bg-warning/8 px-3 py-2 text-[12px] text-foreground">
@@ -689,11 +694,14 @@ function RolePermissionsInline({
         groups={groups}
         selected={selected}
         disabled={!editable}
+        allowedCodes={collectionAgent ? COLLECTION_AGENT_ALLOWED : undefined}
         onToggle={(code) => {
           if (!editable) return;
-          const next = selected.includes(code)
+          if (collectionAgent && !COLLECTION_AGENT_ALLOWED.has(code)) return;
+          const next = (selected.includes(code)
             ? selected.filter((c) => c !== code)
-            : [...selected, code];
+            : [...selected, code]
+          ).filter((item) => !collectionAgent || COLLECTION_AGENT_ALLOWED.has(item));
           if (next.length === 0) {
             onError("Select at least one permission");
             return;

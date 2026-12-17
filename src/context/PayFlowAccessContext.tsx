@@ -168,7 +168,8 @@ export const PAYFLOW_ROUTE_PERMISSIONS: Array<{ prefix: string; anyOf: string[] 
   { prefix: "/payflow/review", anyOf: ["view_human_reviews"] },
   { prefix: "/payflow/compliance-rules", anyOf: ["view_rules"] },
   { prefix: "/payflow/rules", anyOf: ["view_rules"] },
-  { prefix: "/payflow/comms", anyOf: ["view_communications"] },
+  { prefix: "/payflow/comms/replies", anyOf: ["view_customer_replies"] },
+  { prefix: "/payflow/comms", anyOf: ["view_communications", "view_customer_replies"] },
   { prefix: "/payflow/email-unsubscribes", anyOf: ["view_communications"] },
   { prefix: "/payflow/exceptions", anyOf: ["view_operational_exceptions"] },
   {

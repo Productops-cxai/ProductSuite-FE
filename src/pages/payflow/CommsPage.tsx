@@ -29,6 +29,8 @@ import {
 } from "../../components/payflow/lovable/payflow-ui";
 import { displayedFrom, failoverCue } from "../../lib/sender-attribution";
 import { PayFlowEmailUnsubscribesPage } from "./EmailUnsubscribesPage";
+import { CustomerRepliesPanel } from "../../components/payflow/replies/CustomerRepliesPanel";
+import { usePayFlowAccess } from "../../context/PayFlowAccessContext";
 import { MobileRecordCard, MobileRecordCards } from "../../components/ui/MobileRecordCards";
 import { Pagination } from "../../components/ui/Pagination";
 import { useIsMobile } from "../../hooks/useIsMobile";
@@ -95,11 +97,19 @@ function FromCell({ comm }: { comm: PayflowCommunication }) {
   );
 }
 
-const COMM_TABS = ["Communications", "Unsubscribers"] as const;
-
 export function PayFlowCommsPage() {
+  const { hasPermission } = usePayFlowAccess();
+  const canViewComms = hasPermission("view_communications");
+  const canViewReplies = hasPermission("view_customer_replies");
   const [searchParams, setSearchParams] = useSearchParams();
-  const showUnsubscribers = searchParams.get("tab") === "unsubscribers";
+  const tab = searchParams.get("tab");
+  const showReplies = canViewReplies && (tab === "replies" || (!canViewComms && tab !== "unsubscribers"));
+  const showUnsubscribers = canViewComms && tab === "unsubscribers";
+  const commTabs = [
+    ...(canViewComms ? (["Communications"] as const) : []),
+    ...(canViewComms ? (["Unsubscribers"] as const) : []),
+    ...(canViewReplies ? (["Customer Replies"] as const) : []),
+  ];
   const isMobile = useIsMobile();
   const [rows, setRows] = useState<PayflowCommunication[]>([]);
   const [clients, setClients] = useState<PayflowClient[]>([]);
@@ -237,7 +247,7 @@ export function PayFlowCommsPage() {
   );
 
   useEffect(() => {
-    if (showUnsubscribers) {
+    if (showUnsubscribers || showReplies) {
       setLoading(false);
       return;
     }
@@ -279,7 +289,7 @@ export function PayFlowCommsPage() {
     return () => {
       cancelled = true;
     };
-  }, [listFilters, dateBounds.error, offset, pageSize, showUnsubscribers]);
+  }, [listFilters, dateBounds.error, offset, pageSize, showUnsubscribers, showReplies]);
 
   const visibleRows = useMemo(() => {
     const q = fromFilter.trim().toLowerCase();
@@ -323,26 +333,32 @@ export function PayFlowCommsPage() {
       <PageHeader
         title="Communications"
         description={
-          showUnsubscribers
+          showReplies
+            ? "Monitor customer collection communications across Clients and channels."
+            : showUnsubscribers
             ? "Customers who opted out of collection email. The link is included only when the client applies Unsubscribe Option (Consent & Opt-Out). Review flags do not delay the opt-out."
             : "Monitor customer collection communications across Clients and channels."
         }
       />
 
+      {commTabs.length > 1 ? (
       <TabBar
-        tabs={COMM_TABS}
-        active={showUnsubscribers ? "Unsubscribers" : "Communications"}
+        tabs={commTabs}
+        active={showReplies ? "Customer Replies" : showUnsubscribers ? "Unsubscribers" : "Communications"}
         onChange={(next) => {
           const params = new URLSearchParams(searchParams);
           if (next === "Unsubscribers") params.set("tab", "unsubscribers");
+          else if (next === "Customer Replies") params.set("tab", "replies");
           else params.delete("tab");
           setSearchParams(params, { replace: true });
         }}
       />
+      ) : null}
 
       {showUnsubscribers ? <PayFlowEmailUnsubscribesPage embedded /> : null}
+      {showReplies ? <CustomerRepliesPanel /> : null}
 
-      {showUnsubscribers ? null : (
+      {showUnsubscribers || showReplies ? null : (
       <>
       <KpiGrid className="mb-4 grid-cols-2 lg:grid-cols-5 [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-1">
         <KpiCard label="Sent Today" value={String(summary.sent_today)} />

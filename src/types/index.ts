@@ -1,4 +1,10 @@
 import type { PayflowAdaptiveSnapshot } from "./adaptive";
+import type {
+  AccountCustomerReplies,
+  AccountWorkflowHold,
+  CustomerReplyNotification,
+  InboundReplySettings,
+} from "./replies";
 
 export type LoginNextStep =
   | "platform_admin"
@@ -321,6 +327,7 @@ export interface PayflowNotification {
   read: boolean;
   read_at?: string | null;
   created_at?: string | null;
+  customer_reply?: CustomerReplyNotification | null;
 }
 
 export interface PayflowNotificationsListResponse {
@@ -578,6 +585,7 @@ export interface PayflowClientDetail extends PayflowClient {
   governance_rules: string[];
   /** Days of communication history available for search and export. Default 30. */
   communication_retention_days?: number | null;
+  inbound_reply_settings?: InboundReplySettings | null;
   payment_settings?: {
     allow_partial?: boolean;
     allow_plans?: boolean;
@@ -812,6 +820,8 @@ export interface PayflowAccount {
   last_crm_refresh_at?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
+  customer_replies?: AccountCustomerReplies | null;
+  workflow_hold?: AccountWorkflowHold | null;
 }
 
 export interface PayflowAccountsIntake {

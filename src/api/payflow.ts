@@ -255,6 +255,11 @@ export interface UpdatePayflowClientPayload {
     status?: string;
   }[];
   supervisor_user_ids?: string[];
+  inbound_reply_settings?: {
+    enabled: boolean;
+    wait_minutes: number;
+    template: string;
+  };
 }
 
 export async function updatePayflowClient(
