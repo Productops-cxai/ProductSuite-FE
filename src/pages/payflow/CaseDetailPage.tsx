@@ -23,6 +23,7 @@ import {
 } from "../../components/payflow/MarkUnsubscribedModal";
 import { displayedFrom, failoverCue } from "../../lib/sender-attribution";
 import { AdaptiveCasePanel } from "../../components/payflow/AdaptiveCasePanel";
+import { CaseRepliesPanel } from "../../components/payflow/replies/CaseRepliesPanel";
 import { CaseEmailSenderPanel } from "../../components/payflow/EmailSenderConfig";
 import { WorkflowFlowPanel } from "../../components/payflow/WorkflowFlowPanel";
 import {
@@ -1259,6 +1260,13 @@ export function PayFlowCaseDetailPage() {
             clientId={account.client_id}
             comms={comms}
             emailConsent={account.email_consent}
+          />
+
+          <CaseRepliesPanel
+            key={account.id}
+            accountId={account.id}
+            replies={account.customer_replies}
+            workflowHold={account.workflow_hold}
           />
 
           <AdaptiveCasePanel

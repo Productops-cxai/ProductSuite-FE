@@ -50,6 +50,7 @@ import { PayFlowWorkflowNewPage } from "./pages/payflow/WorkflowNewPage";
 import { PayFlowWorkflowDetailPage } from "./pages/payflow/WorkflowDetailPage";
 import { PayFlowReviewDetailPage } from "./pages/payflow/ReviewDetailPage";
 import { PayFlowCommsPage } from "./pages/payflow/CommsPage";
+import { PayFlowConversationPage } from "./pages/payflow/ConversationPage";
 import { PayFlowEmailUnsubscribesPage } from "./pages/payflow/EmailUnsubscribesPage";
 import { PayFlowCommDetailPage } from "./pages/payflow/CommDetailPage";
 import { PayFlowExceptionsPage } from "./pages/payflow/ExceptionsPage";
@@ -137,6 +138,7 @@ export default function App() {
         <Route path="workflows/new" element={<PayFlowWorkflowNewPage />} />
         <Route path="workflows/:strategyId" element={<PayFlowWorkflowDetailPage />} />
         <Route path="comms" element={<PayFlowCommsPage />} />
+        <Route path="comms/replies/:conversationId" element={<PayFlowConversationPage />} />
         <Route path="comms/:communicationId" element={<PayFlowCommDetailPage />} />
         <Route path="email-unsubscribes" element={<PayFlowEmailUnsubscribesPage />} />
         <Route path="exceptions" element={<PayFlowExceptionsPage />} />

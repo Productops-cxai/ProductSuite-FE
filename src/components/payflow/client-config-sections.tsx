@@ -16,6 +16,8 @@ import {
 import { resolveAvatarUrl } from "../ui/UserAvatar";
 import { LogoCropModal } from "./LogoCropModal";
 import { EmailSenderConfig } from "./EmailSenderConfig";
+import { InboundReplySettingsCard } from "./replies/InboundReplySettingsCard";
+import { ReplyDomainCard } from "./replies/ReplyDomainCard";
 import type { SenderGate } from "../../lib/sender-attribution";
 import { removePayflowClientLogo, uploadPayflowClientLogo } from "../../api/payflow";
 import { ApiError } from "../../api/client";
@@ -1900,6 +1902,8 @@ export function BrandingSection({
           />
         </div>
       ) : null}
+      {clientId ? <InboundReplySettingsCard clientId={clientId} /> : null}
+      {clientId && !thirdParty ? <ReplyDomainCard clientId={clientId} /> : null}
     </div>
   );
 }
@@ -2024,13 +2028,15 @@ export function SupervisorSection({
     <div>
       <p className="text-[13px] font-semibold text-foreground">Assigned Users</p>
       <p className="mb-2 text-[11px] text-muted-foreground">
-        Assignment decides where a user works. What they may do comes from their role in Users
-        &amp; Permissions.
+        Assignment decides where a user works. Supervisors and Collection Agents are assigned here.
+        What they may do comes from their role in Users &amp; Permissions. A client still needs at
+        least one supervisor.
       </p>
       <div className="divide-y divide-border rounded-lg border border-border bg-card">
         {supervisorUsers.length === 0 && (
           <p className="px-3 py-3 text-[13px] text-muted-foreground">
-            No supervisor users available. Create a user under Users &amp; Permissions first.
+            No client-scoped users available. Create a supervisor or Collection Agent under Users
+            &amp; Permissions first.
           </p>
         )}
         {supervisorUsers.map((user) => {

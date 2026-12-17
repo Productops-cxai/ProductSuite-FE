@@ -8,11 +8,14 @@ export function PermissionPicker({
   selected,
   onToggle,
   disabled,
+  allowedCodes,
 }: {
   groups: PayflowPermissionGroup[];
   selected: string[];
   onToggle: (permissionCode: string) => void;
   disabled?: boolean;
+  /** When set, codes outside the set stay visible but cannot be granted. */
+  allowedCodes?: ReadonlySet<string>;
 }) {
   const visibleGroups = groups
     .map((group) => ({
@@ -34,24 +37,34 @@ export function PermissionPicker({
             {group.group_label}
           </p>
           <div className="mt-1.5 space-y-0.5">
-            {group.permissions.map((perm) => (
+            {group.permissions.map((perm) => {
+              const blocked = Boolean(allowedCodes && !allowedCodes.has(perm.code));
+              return (
               <label
                 key={perm.code}
                 className={cn(
                   "flex items-center gap-2.5 py-1",
-                  disabled ? "cursor-default opacity-70" : "cursor-pointer",
+                  disabled || blocked ? "cursor-default opacity-70" : "cursor-pointer",
                 )}
               >
                 <input
                   type="checkbox"
-                  checked={selected.includes(perm.code)}
-                  disabled={disabled}
-                  onChange={() => onToggle(perm.code)}
+                  checked={selected.includes(perm.code) && !blocked}
+                  disabled={disabled || blocked}
+                  onChange={() => {
+                    if (!blocked) onToggle(perm.code);
+                  }}
                   className="size-3.5 accent-primary"
                 />
-                <span className="text-[12px] text-slate-800 dark:text-slate-200">{perm.name}</span>
+                <span className="text-[12px] text-slate-800 dark:text-slate-200">
+                  {perm.name}
+                  {blocked ? (
+                    <span className="ml-1 text-[11px] text-slate-400">Not available for Collection Agent</span>
+                  ) : null}
+                </span>
               </label>
-            ))}
+              );
+            })}
           </div>
         </div>
       ))}
