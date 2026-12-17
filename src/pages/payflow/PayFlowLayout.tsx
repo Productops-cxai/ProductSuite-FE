@@ -20,6 +20,11 @@ import {
 } from "../../context/PayFlowAccessContext";
 import type { MenuSection, PayflowNotification } from "../../types";
 import { normalizeMenuRoute } from "../../lib/utils";
+import {
+  ReplyNotificationBody,
+  replyConversationHref,
+  replyDeadlineUrgent,
+} from "../../components/payflow/replies/ReplyNotificationRow";
 
 /** Unsubscribers lives as a tab on Communications, not as its own sidebar row. */
 function withoutUnsubscribersNav(sections: MenuSection[]): MenuSection[] {
@@ -84,28 +89,29 @@ function BellIcon() {
   );
 }
 
-function replyKindLabel(kind?: string | null) {
-  if (kind === "further") return "Further customer reply";
-  if (kind === "reopened") return "Conversation reopened";
-  if (kind === "reply_failed") return "Reply was not delivered";
-  if (kind === "new") return "New customer reply";
-  return null;
-}
-
 function NotificationBell({ replyAware }: { replyAware: boolean }) {
   const navigate = useNavigate();
   const ref = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<PayflowNotification[]>([]);
   const [unread, setUnread] = useState(0);
+  const [serverTime, setServerTime] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
 
   async function refresh() {
     try {
       const res = await listPayflowNotifications();
       setItems(res.notifications || []);
       setUnread(res.unread_count || 0);
+      setServerTime(res.server_time ?? null);
+      setNow(Date.now());
+      setLoadError(false);
     } catch {
-      /* non-blocking */
+      setLoadError(true);
+    } finally {
+      setLoaded(true);
     }
   }
 
@@ -122,11 +128,20 @@ function NotificationBell({ replyAware }: { replyAware: boolean }) {
 
   useEffect(() => {
     if (!open) return;
+    const tick = window.setInterval(() => setNow(Date.now()), 30_000);
     const onDoc = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
     document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      window.clearInterval(tick);
+      document.removeEventListener("mousedown", onDoc);
+      document.removeEventListener("keydown", onKey);
+    };
   }, [open]);
 
   // Unread AI decisions stay until the backend clears them. They are not Human Review.
@@ -141,14 +156,21 @@ function NotificationBell({ replyAware }: { replyAware: boolean }) {
     void (async () => {
       if (!adaptive && !n.read) {
         try {
-          await markPayflowNotificationRead(n.id);
-          setItems((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: true } : x)));
+          const updated = await markPayflowNotificationRead(n.id);
+          setItems((prev) =>
+            prev.map((x) => (x.id === n.id ? { ...x, ...updated, read: true } : x)),
+          );
           setUnread((c) => Math.max(0, c - 1));
         } catch {
           /* ignore */
         }
       }
       setOpen(false);
+      if (n.notification_type === "customer_reply" || n.customer_reply) {
+        const href = replyConversationHref(n);
+        if (href) navigate(href);
+        return;
+      }
       const text = `${n.title || ""} ${n.body || ""}`.toLowerCase();
       const senderAlert =
         n.client_id != null &&
@@ -193,7 +215,7 @@ function NotificationBell({ replyAware }: { replyAware: boolean }) {
       {open && (
         <div
           role="menu"
-          className="absolute right-0 z-40 mt-2 flex w-[min(340px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-panel dark:border-slate-700 dark:bg-slate-900"
+          className="absolute right-0 z-40 mt-2 flex w-[min(400px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-panel dark:border-slate-700 dark:bg-slate-900"
         >
           <div className="shrink-0 border-b border-slate-100 px-3 py-2.5 dark:border-slate-800">
             <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
@@ -229,70 +251,62 @@ function NotificationBell({ replyAware }: { replyAware: boolean }) {
             ) : null}
             {shown.length === 0 && awaitingDecision.length === 0 ? (
               <p className="px-3 py-4 text-[12px] text-slate-500">
-                Nothing needs a decision. Automation is running within governance.
+                {!loaded
+                  ? "Loading notifications…"
+                  : loadError
+                    ? "Notifications could not be loaded."
+                    : "Nothing needs a decision. Automation is running within governance."}
               </p>
             ) : (
-              shown.map((n) => (
-                <button
-                  key={n.id}
-                  type="button"
-                  role="menuitem"
-                  className={`flex w-full items-start gap-2 px-3 py-2.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800 ${
-                    n.read ? "opacity-75" : ""
-                  }`}
-                  onClick={() => openNotification(n, false)}
-                >
-                  <span
-                    className={`mt-1.5 size-1.5 shrink-0 rounded-full ${
-                      n.read ? "bg-transparent" : "bg-red-500"
-                    }`}
-                    aria-hidden
-                  />
-                  <span className="flex min-w-0 flex-col items-start gap-0.5">
-                    <span className="text-[12px] font-medium text-slate-900 dark:text-slate-100">
-                      {n.title}
-                    </span>
-                    {n.body && (
-                      <span className="line-clamp-2 text-[11px] text-slate-500">{n.body}</span>
-                    )}
-                    {n.customer_reply ? (
-                      <>
-                        {[n.customer_reply.client_name, n.customer_reply.portfolio_name, n.customer_reply.account_reference].filter(Boolean).length > 0 ? (
-                          <span className="text-[11px] text-slate-500">
-                            {[n.customer_reply.client_name, n.customer_reply.portfolio_name, n.customer_reply.account_reference]
-                              .filter(Boolean)
-                              .join(" · ")}
+              shown.map((n) => {
+                const isReply = n.notification_type === "customer_reply" || Boolean(n.customer_reply);
+                const urgent = isReply && replyDeadlineUrgent(n, serverTime, now);
+                return (
+                  <button
+                    key={n.id}
+                    type="button"
+                    role="menuitem"
+                    className={`flex w-full items-start gap-2 px-3 py-2.5 text-left ${
+                      urgent
+                        ? "border-l-2 border-l-amber-500 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/30 dark:hover:bg-amber-950/50"
+                        : "hover:bg-slate-50 dark:hover:bg-slate-800"
+                    } ${n.read && !urgent ? "opacity-75" : ""}`}
+                    onClick={() => openNotification(n, false)}
+                  >
+                    <span
+                      className={`mt-1.5 size-1.5 shrink-0 rounded-full ${
+                        n.read ? "bg-transparent" : "bg-red-500"
+                      }`}
+                      aria-hidden
+                    />
+                    <span className="flex min-w-0 flex-col items-start gap-0.5">
+                      {isReply ? (
+                        <ReplyNotificationBody notification={n} serverTime={serverTime} now={now} />
+                      ) : (
+                        <>
+                          <span className="text-[12px] font-medium text-slate-900 dark:text-slate-100">
+                            {n.title}
                           </span>
-                        ) : null}
-                        <span className="text-[11px] text-slate-500">
-                          {replyKindLabel(n.customer_reply.reply_kind)}
-                          {n.customer_reply.conversation_status ? ` · ${n.customer_reply.conversation_status}` : ""}
-                          {n.customer_reply.acknowledgment
-                            ? ` · ${
-                                n.customer_reply.acknowledgment.status === "pending" &&
-                                n.customer_reply.acknowledgment.minutes_left != null
-                                  ? `Pending — Auto-ack in ${n.customer_reply.acknowledgment.minutes_left}m`
-                                  : n.customer_reply.acknowledgment.label
-                              }`
-                            : ""}
-                          {n.customer_reply.resolved
-                            ? ` · Resolved${n.customer_reply.resolved_by ? ` by ${n.customer_reply.resolved_by}` : ""}`
-                            : ""}
-                        </span>
-                      </>
-                    ) : null}
-                  </span>
-                </button>
-              ))
+                          {n.body && (
+                            <span className="line-clamp-2 text-[11px] text-slate-500">{n.body}</span>
+                          )}
+                        </>
+                      )}
+                    </span>
+                  </button>
+                );
+              })
             )}
           </div>
           <div className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-100 px-3 py-2 dark:border-slate-800">
             <span className="text-[11px] text-slate-400">
-              {shown.length + awaitingDecision.length > 0
-                ? `${shown.length + awaitingDecision.length} notification${
-                    shown.length + awaitingDecision.length === 1 ? "" : "s"
-                  }`
-                : "Notifications"}
+              {loadError && items.length > 0
+                ? "Couldn't refresh. Showing the last list."
+                : shown.length + awaitingDecision.length > 0
+                  ? `${shown.length + awaitingDecision.length} notification${
+                      shown.length + awaitingDecision.length === 1 ? "" : "s"
+                    }`
+                  : "Notifications"}
             </span>
             {unread > 0 && (
               <button
@@ -303,6 +317,9 @@ function NotificationBell({ replyAware }: { replyAware: boolean }) {
                     .then((res) => {
                       setItems(res.notifications || []);
                       setUnread(res.unread_count || 0);
+                      setServerTime(res.server_time ?? null);
+                      setNow(Date.now());
+                      setLoadError(false);
                     })
                     .catch(() => undefined);
                 }}

@@ -322,17 +322,21 @@ export interface PayflowNotification {
   body?: string | null;
   link?: string | null;
   client_id?: number | null;
+  account_id?: number | null;
   entity_type?: string | null;
   entity_id?: string | null;
   read: boolean;
   read_at?: string | null;
   created_at?: string | null;
+  /** Present only when notification_type is customer_reply. */
   customer_reply?: CustomerReplyNotification | null;
 }
 
 export interface PayflowNotificationsListResponse {
   notifications: PayflowNotification[];
   unread_count: number;
+  /** Server clock for acknowledgment countdowns. The laptop clock is not used alone. */
+  server_time?: string | null;
 }
 
 export interface ProductSavePayload {
