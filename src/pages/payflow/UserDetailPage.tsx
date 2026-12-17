@@ -22,6 +22,7 @@ import { usePayFlowAccess } from "../../context/PayFlowAccessContext";
 import { ConfirmDelete } from "../../components/ui/ConfirmDelete";
 import { useAuth } from "../../context/AuthContext";
 import { SHOW_PAYFLOW_DELETE } from "../../lib/payflow-features";
+import { PortfolioAccessPanel } from "../../components/payflow/replies/PortfolioAccessPanel";
 import type { PayflowUser } from "../../types";
 
 function statusTone(status: string) {
@@ -230,7 +231,7 @@ export function PayFlowUserDetailPage() {
           {isSupervisor ? (
             <Panel
               title="Assigned Clients & Access"
-              description="Clients are assigned from Client create/edit. Permissions come from the role."
+              description="Clients are assigned from Client create/edit. Permissions come from the role. Collection Agents use the same assignment."
             >
               {user.assigned_clients.includes("None assigned") ||
               user.assigned_clients.length === 0 ? (
@@ -241,14 +242,16 @@ export function PayFlowUserDetailPage() {
                 <p className="text-[13px] text-slate-700">{user.assigned_clients.join(", ")}</p>
               )}
             </Panel>
-          ) : (
+          ) : null}
+          {isSupervisor && isOperationsAdmin ? <PortfolioAccessPanel userId={user.id} /> : null}
+          {!isSupervisor ? (
             <Panel title="Platform Access">
               <p className="text-[13px] text-slate-700">
                 {user.role_name} works across every client — clients, accounts, cases, workflows,
                 communications, human review, rules and analytics. No client assignment is required.
               </p>
             </Panel>
-          )}
+          ) : null}
         </div>
 
         <Panel title="Profile">

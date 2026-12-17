@@ -128,12 +128,20 @@ export class ApiError extends Error {
   status: number;
   detail: string;
   code?: string;
+  /** Structured field errors from PayFlow reply endpoints (`detail.errors`). */
+  errors?: Array<Record<string, unknown>>;
 
-  constructor(status: number, detail: string, code?: string) {
+  constructor(
+    status: number,
+    detail: string,
+    code?: string,
+    errors?: Array<Record<string, unknown>>,
+  ) {
     super(detail);
     this.status = status;
     this.detail = detail;
     this.code = code;
+    this.errors = errors;
   }
 }
 
@@ -147,6 +155,7 @@ type RequestOptions = {
 async function parseError(res: Response): Promise<ApiError> {
   let detail = res.statusText || "Request failed";
   let code: string | undefined;
+  let errors: Array<Record<string, unknown>> | undefined;
   try {
     const data = await res.json();
     if (typeof data?.detail === "string") {
@@ -159,6 +168,12 @@ async function parseError(res: Response): Promise<ApiError> {
     ) {
       detail = data.detail.message;
       if (typeof data.detail.code === "string") code = data.detail.code;
+      if (Array.isArray(data.detail.errors)) {
+        errors = data.detail.errors.filter(
+          (item: unknown): item is Record<string, unknown> =>
+            Boolean(item) && typeof item === "object" && !Array.isArray(item),
+        );
+      }
     } else if (Array.isArray(data?.detail)) {
       detail = data.detail
         .map((d: { loc?: unknown[]; msg?: string; type?: string }) => {
@@ -197,7 +212,7 @@ async function parseError(res: Response): Promise<ApiError> {
       }
     }
   }
-  return new ApiError(res.status, detail, code);
+  return new ApiError(res.status, detail, code, errors);
 }
 
 function notifySessionEnded(): void {

@@ -84,7 +84,15 @@ function BellIcon() {
   );
 }
 
-function NotificationBell() {
+function replyKindLabel(kind?: string | null) {
+  if (kind === "further") return "Further customer reply";
+  if (kind === "reopened") return "Conversation reopened";
+  if (kind === "reply_failed") return "Reply was not delivered";
+  if (kind === "new") return "New customer reply";
+  return null;
+}
+
+function NotificationBell({ replyAware }: { replyAware: boolean }) {
   const navigate = useNavigate();
   const ref = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -105,12 +113,12 @@ function NotificationBell() {
     void refresh();
     const onFocus = () => void refresh();
     window.addEventListener("focus", onFocus);
-    const timer = window.setInterval(() => void refresh(), 60_000);
+    const timer = window.setInterval(() => void refresh(), replyAware ? 20_000 : 60_000);
     return () => {
       window.removeEventListener("focus", onFocus);
       window.clearInterval(timer);
     };
-  }, []);
+  }, [replyAware]);
 
   useEffect(() => {
     if (!open) return;
@@ -247,6 +255,22 @@ function NotificationBell() {
                     {n.body && (
                       <span className="line-clamp-2 text-[11px] text-slate-500">{n.body}</span>
                     )}
+                    {n.customer_reply ? (
+                      <span className="text-[11px] text-slate-500">
+                        {replyKindLabel(n.customer_reply.reply_kind)}
+                        {n.customer_reply.acknowledgment
+                          ? ` · ${
+                              n.customer_reply.acknowledgment.status === "pending" &&
+                              n.customer_reply.acknowledgment.minutes_left != null
+                                ? `Pending — Auto-ack in ${n.customer_reply.acknowledgment.minutes_left}m`
+                                : n.customer_reply.acknowledgment.label
+                            }`
+                          : ""}
+                        {n.customer_reply.resolved
+                          ? ` · Resolved${n.customer_reply.resolved_by ? ` by ${n.customer_reply.resolved_by}` : ""}`
+                          : ""}
+                      </span>
+                    ) : null}
                   </span>
                 </button>
               ))
@@ -782,7 +806,7 @@ function PayFlowShell() {
           </div>
           <div className="relative z-30 flex shrink-0 items-center gap-1 overflow-visible sm:gap-2.5">
             <ProductSwitcher current="PAYFLOW" variant="product" />
-            <NotificationBell />
+            <NotificationBell replyAware={(access?.all_permissions || []).includes("view_customer_replies") || Boolean(access?.is_operations_admin)} />
             <span className="mx-1 hidden h-7 w-px bg-slate-200 dark:bg-slate-700 lg:block" aria-hidden />
             <div className="relative" ref={headerAccountRef}>
               <button
