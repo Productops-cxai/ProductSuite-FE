@@ -246,8 +246,20 @@ export interface ReplyDomain {
   mx?: ReplyDomainMx | null;
   warning: string;
   last_error?: string | null;
+  error_code?: string | null;
+  failed_stage?: "setup" | "test" | string | null;
+  test_started_at?: string | null;
   verified_at?: string | null;
   active_hostname?: string | null;
+}
+
+export interface ReplyDomainHistoryItem {
+  action: string;
+  label: string;
+  hostname?: string | null;
+  actor: string;
+  at: string;
+  reason?: string | null;
 }
 
 export interface PortfolioAccessClient {

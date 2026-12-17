@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { usePayFlowAccess } from "../../../context/PayFlowAccessContext";
+import { maskAllowedActions } from "../../../lib/role-preview";
 import {
   asReplyError,
   closeConversation,
@@ -275,13 +276,15 @@ function ConversationCenter({
   onDetail: (next: ConversationDetail) => void;
   onTrail: (items: TrailItem[]) => void;
 }) {
+  const { previewRole } = usePayFlowAccess();
+  const actions = maskAllowedActions(detail.allowed_actions, previewRole);
   const [closing, setClosing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const ack = detail.acknowledgment;
 
   async function refreshTrail() {
-    if (!detail.allowed_actions.view_history) return;
+    if (!actions.view_history) return;
     const res = await getConversationTrail(detail.id);
     onTrail(res.items || []);
   }
@@ -332,10 +335,10 @@ function ConversationCenter({
             <p className="mt-1 text-[13px] font-medium text-foreground">{detail.subject || "(No subject)"}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {detail.status !== "Closed" && detail.allowed_actions.close ? (
+            {detail.status !== "Closed" && actions.close ? (
               <Btn onClick={() => setClosing(true)}>Close Conversation</Btn>
             ) : null}
-            {detail.status === "Closed" && detail.allowed_actions.reopen ? (
+            {detail.status === "Closed" && actions.reopen ? (
               <Btn onClick={() => void doReopen()} disabled={busy}>
                 Reopen Conversation
               </Btn>
@@ -371,7 +374,7 @@ function ConversationCenter({
 
       <div className="rounded-xl border border-border bg-card p-4">
         <p className="text-eyebrow mb-3">Conversation trail · shared with all assigned agents and supervisors</p>
-        {detail.allowed_actions.view_history ? (
+        {actions.view_history ? (
           trail.length === 0 ? (
             <p className="text-[13px] text-muted-foreground">No messages in this conversation yet.</p>
           ) : (
@@ -382,7 +385,7 @@ function ConversationCenter({
                   message={message}
                   customer={detail.customer_name || "Customer"}
                   conversationId={detail.id}
-                  canReply={detail.allowed_actions.reply}
+                  canReply={actions.reply}
                   onSettled={async (result) => {
                     onDetail(result.conversation);
                     await refreshTrail();
@@ -402,7 +405,7 @@ function ConversationCenter({
         <p className="rounded-xl border border-border bg-card p-4 text-[13px] text-muted-foreground">
           This conversation is closed. It reopens automatically when the customer replies again.
         </p>
-      ) : detail.allowed_actions.reply ? (
+      ) : actions.reply ? (
         <Composer detail={detail} onSent={onDetail} onTrailRefresh={refreshTrail} />
       ) : (
         <p className="rounded-xl border border-border bg-card p-4 text-[13px] text-muted-foreground">
@@ -410,7 +413,7 @@ function ConversationCenter({
         </p>
       )}
 
-      {detail.allowed_actions.view_audit ? <AuditTrail items={activity} /> : null}
+      {actions.view_audit ? <AuditTrail items={activity} /> : null}
 
       <Modal
         open={closing}
@@ -975,6 +978,8 @@ function AccountSidebar({
   onHoldChange: (next: { workflow: ConversationWorkflow; hold: ConversationHold | null }) => void;
   className?: string;
 }) {
+  const { previewRole } = usePayFlowAccess();
+  const actions = maskAllowedActions(detail.allowed_actions, previewRole);
   const account = detail.account;
   return (
     <aside className={cn("space-y-3", className)} aria-label="Customer account and workflow">
@@ -1027,8 +1032,8 @@ function AccountSidebar({
         accountId={account.id}
         workflow={workflow}
         hold={hold}
-        canHold={detail.allowed_actions.hold}
-        canResume={detail.allowed_actions.resume}
+        canHold={actions.hold}
+        canResume={actions.resume}
         onChanged={onHoldChange}
       />
     </aside>

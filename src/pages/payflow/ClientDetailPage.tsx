@@ -548,6 +548,7 @@ export function PayFlowClientDetailPage() {
     patch,
     patchConfig,
     supervisorUsers: supervisors,
+    assignedUsers: detail.supervisors || [],
     governanceRules,
     readOnly: !canModifyConfig,
     aiReadOnly: !canModifyAi,

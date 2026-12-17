@@ -444,6 +444,9 @@ export interface PayflowClientSupervisor {
   status?: string | null;
   short_name?: string;
   role_name?: string | null;
+  role_code?: string | null;
+  portfolio_restricted?: boolean;
+  portfolio_ids?: number[];
   permission_names?: string[];
 }
 

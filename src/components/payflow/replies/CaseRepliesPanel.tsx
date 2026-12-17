@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { usePayFlowAccess } from "../../../context/PayFlowAccessContext";
+import { maskAllowedActions } from "../../../lib/role-preview";
 import { Panel, StatusPill } from "../lovable/payflow-ui";
 import { WorkflowHoldCard } from "./WorkflowHoldCard";
 import { ackMinutesLeft, ackText, ackTone, conversationStatusTone, fmtDateTime } from "./reply-format";
@@ -14,6 +16,20 @@ export function CaseRepliesPanel({
   replies?: AccountCustomerReplies | null;
   workflowHold?: AccountWorkflowHold | null;
 }) {
+  const { previewRole } = usePayFlowAccess();
+  const actions = maskAllowedActions(
+    {
+      reply: false,
+      close: false,
+      reopen: false,
+      hold: Boolean(workflowHold?.can_hold),
+      resume: Boolean(workflowHold?.can_resume),
+      associate: false,
+      view_history: false,
+      view_audit: false,
+    },
+    previewRole,
+  );
   const [workflow, setWorkflow] = useState<ConversationWorkflow | null>(workflowHold?.workflow ?? null);
   const [hold, setHold] = useState<ConversationHold | null>(workflowHold?.hold ?? null);
 
@@ -78,8 +94,8 @@ export function CaseRepliesPanel({
             accountId={accountId}
             workflow={workflow}
             hold={hold}
-            canHold={workflowHold.can_hold}
-            canResume={workflowHold.can_resume}
+            canHold={actions.hold}
+            canResume={actions.resume}
             onChanged={(next) => {
               setWorkflow(next.workflow);
               setHold(next.hold);
