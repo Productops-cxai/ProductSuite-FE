@@ -11,6 +11,7 @@ import type {
   HoldResponse,
   PortfolioAccess,
   ReplyDomain,
+  ReplyDomainHistoryItem,
   ReplyResult,
   Trail,
   UnmatchedDetail,
@@ -231,6 +232,12 @@ export function testClientReplyDomain(clientId: number) {
   return apiRequest<ReplyDomain>(`/payflow/clients/${clientId}/reply-domain/test`, {
     method: "POST",
   });
+}
+
+export function getClientReplyDomainHistory(clientId: number) {
+  return apiRequest<{ items: ReplyDomainHistoryItem[] }>(
+    `/payflow/clients/${clientId}/reply-domain/history`,
+  );
 }
 
 export function getPortfolioAccess(userId: string) {

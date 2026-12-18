@@ -1,22 +1,54 @@
 import { useEffect, useState } from "react";
-import { asReplyError, getClientReplyDomain, setupClientReplyDomain, testClientReplyDomain } from "../../../api/replies";
+import {
+  asReplyError,
+  getClientReplyDomain,
+  getClientReplyDomainHistory,
+  setupClientReplyDomain,
+  testClientReplyDomain,
+} from "../../../api/replies";
 import { usePayFlowAccess } from "../../../context/PayFlowAccessContext";
 import { Btn, Field, StatusPill, TextInput } from "../lovable/payflow-ui";
 import { fmtDateTime } from "./reply-format";
-import type { ReplyDomain } from "../../../types/replies";
+import type { ReplyDomain, ReplyDomainHistoryItem } from "../../../types/replies";
+import type { Tone } from "../lovable/payflow-ui";
+
+const TEST_WINDOW_MS = 15 * 60 * 1000;
+const MX_WARNING =
+  "Add this MX record to the designated reply subdomain only. Do not modify the MX records of your main company domain, as this may disrupt existing email services.";
+
+const STATUS_LABEL: Record<string, string> = {
+  not_set_up: "Not Set Up",
+  dns_pending: "DNS Pending",
+  testing: "Testing",
+  verified: "Verified",
+  failed: "Failed",
+};
+
+function statusLabel(status: string) {
+  return STATUS_LABEL[status] || status.replace(/_/g, " ");
+}
+
+function statusTone(status: string): Tone {
+  if (status === "verified") return "success";
+  if (status === "failed") return "danger";
+  if (status === "testing") return "info";
+  if (status === "not_set_up") return "neutral";
+  return "warning";
+}
 
 export function ReplyDomainCard({ clientId }: { clientId: number }) {
   const { hasClientPermission } = usePayFlowAccess();
-  const canManage =
-    hasClientPermission("edit_client", clientId) ||
-    hasClientPermission("modify_client_configuration", clientId);
+  const canManage = hasClientPermission("edit_client", clientId);
   const [domain, setDomain] = useState<ReplyDomain | null>(null);
+  const [history, setHistory] = useState<ReplyDomainHistoryItem[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
   const [hidden, setHidden] = useState(false);
   const [publicKey, setPublicKey] = useState("");
   const [showKey, setShowKey] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState("");
+  const [progress, setProgress] = useState(0);
 
   async function load() {
     try {
@@ -27,6 +59,7 @@ export function ReplyDomainCard({ clientId }: { clientId: number }) {
       }
       setDomain(next);
       setHidden(false);
+      setError("");
     } catch (err) {
       const parsed = asReplyError(err);
       if (parsed?.code === "third_party_client" || parsed?.code === "not_applicable") {
@@ -43,10 +76,28 @@ export function ReplyDomainCard({ clientId }: { clientId: number }) {
   }, [clientId]);
 
   useEffect(() => {
+    if (!canManage) {
+      setHistory([]);
+      return;
+    }
+    let cancelled = false;
+    getClientReplyDomainHistory(clientId)
+      .then((res) => {
+        if (!cancelled) setHistory(res.items || []);
+      })
+      .catch(() => {
+        if (!cancelled) setHistory([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canManage, clientId, domain?.status, domain?.verified_at, domain?.last_error]);
+
+  useEffect(() => {
     if (domain?.status !== "testing") return;
     const started = Date.now();
     const timer = window.setInterval(() => {
-      if (Date.now() - started > 15 * 60 * 1000) {
+      if (Date.now() - started > TEST_WINDOW_MS) {
         window.clearInterval(timer);
         return;
       }
@@ -56,12 +107,28 @@ export function ReplyDomainCard({ clientId }: { clientId: number }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [domain?.status, clientId]);
 
+  useEffect(() => {
+    if (domain?.status !== "testing") {
+      setProgress(0);
+      return;
+    }
+    const tick = () => {
+      const started = domain.test_started_at ? Date.parse(domain.test_started_at) : Date.now();
+      const elapsed = Number.isNaN(started) ? 0 : Date.now() - started;
+      setProgress(Math.min(100, Math.round((elapsed / TEST_WINDOW_MS) * 100)));
+    };
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [domain?.status, domain?.test_started_at]);
+
   async function setup() {
     setBusy(true);
     setError("");
     try {
       setDomain(await setupClientReplyDomain(clientId, showKey ? publicKey.trim() : undefined));
       setShowKey(false);
+      setPublicKey("");
     } catch (err) {
       const parsed = asReplyError(err);
       setError(parsed?.message || "Could not set up the reply domain.");
@@ -92,42 +159,147 @@ export function ReplyDomainCard({ clientId }: { clientId: number }) {
     }
   }
 
-  if (hidden || !domain) {
+  if (hidden) return null;
+  if (!domain) {
     return error ? <p className="text-[12px] text-destructive lg:col-span-2">{error}</p> : null;
   }
 
-  const tone =
-    domain.status === "verified" ? "success" : domain.status === "failed" ? "danger" : domain.status === "testing" ? "info" : "warning";
+  const dedicatedActive = Boolean(domain.hostname && domain.active_hostname && domain.hostname === domain.active_hostname);
+  const testing = domain.status === "testing";
+  const retrySetup = domain.failed_stage === "setup";
+  const extraWarning = domain.warning && !/mx record/i.test(domain.warning) ? domain.warning : "";
 
   return (
-    <div className="lg:col-span-2 rounded-lg border border-border bg-card p-4">
-      <div className="mb-2 flex flex-wrap items-center gap-2">
-        <p className="text-eyebrow">Reply Domain</p>
-        <StatusPill tone={tone}>{domain.status.replace(/_/g, " ")}</StatusPill>
-      </div>
-      <p className="text-[12px] text-muted-foreground">
-        First Party replies use this hostname once it is verified.
-        {domain.active_hostname ? ` Answers go to ${domain.active_hostname} right now.` : ""}
-      </p>
-      {domain.hostname ? <p className="mt-2 text-[13px] font-medium">{domain.hostname}</p> : null}
-      {domain.mx ? (
-        <div className="mt-3 space-y-2 text-[12px]">
-          <p className="font-medium">Add this MX record on the reply subdomain only.</p>
-          <CopyRow label="Host" value={domain.mx.host} copied={copied} onCopy={copy} />
-          <CopyRow label="Value" value={domain.mx.value} copied={copied} onCopy={copy} />
-          <p>Priority {domain.mx.priority}</p>
-          {domain.warning ? (
-            <p className="rounded-md border border-warning/30 bg-warning/10 px-2.5 py-1.5">{domain.warning}</p>
-          ) : null}
+    <div className="rounded-lg border border-border bg-card p-4 lg:col-span-2" id="reply-domain">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-[13px] font-semibold text-foreground">Reply Domain</p>
+          <p className="text-[11px] text-muted-foreground">
+            Where customer replies to this Client&apos;s emails are received. Uses the existing SendGrid connection.
+          </p>
         </div>
-      ) : null}
-      {domain.verified_at ? (
-        <p className="mt-2 text-[12px] text-success">Verified {fmtDateTime(domain.verified_at)}</p>
-      ) : null}
-      {domain.last_error ? <p className="mt-2 text-[12px] text-destructive">{domain.last_error}</p> : null}
-      {domain.status === "testing" ? (
-        <p className="mt-2 text-[12px] text-muted-foreground">Waiting for the test email. This checks again every 10 seconds.</p>
-      ) : null}
+        <StatusPill tone={statusTone(domain.status)} dot>
+          {statusLabel(domain.status)}
+        </StatusPill>
+      </div>
+
+      <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-2 text-[12px] sm:grid-cols-2">
+        <div>
+          <dt className="text-muted-foreground">Reply Domain (generated, read-only)</dt>
+          <dd className="font-mono">{domain.hostname || "Available after Set Up"}</dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">Currently Active Reply Domain</dt>
+          <dd className="font-mono">
+            {domain.active_hostname || "—"}{" "}
+            <span className="font-sans text-muted-foreground">
+              · {dedicatedActive ? "Client domain" : "PayFlow default"}
+            </span>
+          </dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">Verified Date and Time</dt>
+          <dd className="font-medium">{domain.verified_at ? fmtDateTime(domain.verified_at) : "—"}</dd>
+        </div>
+        {domain.last_error ? (
+          <div>
+            <dt className="text-muted-foreground">Failure Reason</dt>
+            <dd className="font-medium text-destructive" title={domain.error_code || undefined}>
+              {domain.last_error}
+            </dd>
+          </div>
+        ) : null}
+      </dl>
+
+      <div className="mt-3 space-y-3">
+        <p
+          className={`rounded-md border px-2.5 py-1.5 text-[12px] ${
+            dedicatedActive
+              ? "border-success/30 bg-success/10 text-foreground"
+              : "border-info/30 bg-info/10 text-foreground"
+          }`}
+        >
+          {dedicatedActive
+            ? "New PayFlow communications will use the Client's verified reply domain."
+            : "Replies to new PayFlow communications are currently routed through the PayFlow default reply domain."}
+        </p>
+        {domain.status === "failed" && dedicatedActive ? (
+          <p className="rounded-md border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-[12px]">
+            The latest attempt failed. {domain.active_hostname} stays active and keeps receiving replies.
+          </p>
+        ) : null}
+
+        {domain.mx ? (
+          <>
+            <div className="overflow-x-auto rounded-md border border-border">
+              <table className="w-full min-w-[520px] text-[12px]">
+                <thead>
+                  <tr className="bg-surface text-left text-muted-foreground">
+                    <th className="px-3 py-2 font-medium">Record Type</th>
+                    <th className="px-3 py-2 font-medium">Host</th>
+                    <th className="px-3 py-2 font-medium">Value</th>
+                    <th className="px-3 py-2 font-medium">Priority</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr className="border-t border-border">
+                    <td className="px-3 py-2 font-medium">MX</td>
+                    <td className="px-3 py-2 font-mono text-[11px]">
+                      <span className="inline-flex items-center gap-1">
+                        {domain.mx.host}
+                        <CopyBtn label="Copy Host" copied={copied === "Host"} onCopy={() => void copy("Host", domain.mx!.host)} />
+                      </span>
+                    </td>
+                    <td className="px-3 py-2 font-mono text-[11px]">
+                      <span className="inline-flex items-center gap-1">
+                        {domain.mx.value}
+                        <CopyBtn label="Copy Value" copied={copied === "Value"} onCopy={() => void copy("Value", domain.mx!.value)} />
+                      </span>
+                    </td>
+                    <td className="px-3 py-2 font-mono text-[11px]">
+                      <span className="inline-flex items-center gap-1">
+                        {domain.mx.priority}
+                        <CopyBtn
+                          label="Copy Priority"
+                          copied={copied === "Priority"}
+                          onCopy={() => void copy("Priority", String(domain.mx!.priority))}
+                        />
+                      </span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p className="rounded-md border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-[12px]">{MX_WARNING}</p>
+            {extraWarning ? <p className="text-[12px] text-muted-foreground">{extraWarning}</p> : null}
+            <ol className="list-decimal space-y-0.5 pl-4 text-[11px] leading-relaxed text-muted-foreground">
+              <li>Sign in to the Client&apos;s DNS management provider.</li>
+              <li>Add a new MX record for the reply subdomain using the Host, Value and Priority above.</li>
+              <li>Save the record, then return to PayFlow and select Test.</li>
+            </ol>
+          </>
+        ) : null}
+
+        {testing ? (
+          <div role="status" className="space-y-1.5">
+            <div
+              className="h-1.5 overflow-hidden rounded-full bg-secondary"
+              role="progressbar"
+              aria-label="Reply domain verification"
+              aria-valuenow={progress}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${progress}%` }} />
+            </div>
+            <p className="text-[12px] text-muted-foreground">
+              Reply domain verification is in progress. This test may take up to 15 minutes. DNS propagation may require additional time.
+            </p>
+            <p className="text-[11px] text-muted-foreground">You can leave this page; verification continues in the background.</p>
+          </div>
+        ) : null}
+      </div>
+
       {error ? <p className="mt-2 text-[12px] text-destructive">{error}</p> : null}
       {showKey ? (
         <div className="mt-3 max-w-md">
@@ -136,40 +308,74 @@ export function ReplyDomainCard({ clientId }: { clientId: number }) {
           </Field>
         </div>
       ) : null}
-      <div className="mt-3 flex flex-wrap gap-2">
-        {domain.status === "not_set_up" || showKey ? (
-          <Btn variant="primary" disabled={busy || !canManage} onClick={() => void setup()}>
-            {busy ? "Working…" : "Set up"}
-          </Btn>
+
+      {canManage ? (
+        <div className="mt-3 flex flex-wrap gap-2 border-t border-border pt-3">
+          {domain.status === "not_set_up" || showKey ? (
+            <Btn variant="primary" disabled={busy} onClick={() => void setup()}>
+              {busy ? "Working…" : "Set Up"}
+            </Btn>
+          ) : null}
+          {domain.status === "dns_pending" || domain.status === "testing" || domain.status === "verified" ? (
+            <Btn variant={domain.status === "verified" ? "secondary" : "primary"} disabled={busy || testing} onClick={() => void test()}>
+              {testing ? "Testing…" : domain.status === "verified" ? "Test Again" : "Test"}
+            </Btn>
+          ) : null}
+          {domain.status === "failed" ? (
+            <Btn variant="primary" disabled={busy} onClick={() => void (retrySetup ? setup() : test())}>
+              {busy ? "Working…" : "Retry"}
+            </Btn>
+          ) : null}
+        </div>
+      ) : (
+        <p className="mt-3 border-t border-border pt-3 text-[12px] text-muted-foreground">
+          Reply domain setup, test and retry are available only to users who can manage this client&apos;s sender settings.
+        </p>
+      )}
+
+      {canManage && history.length > 0 ? (
+        <div className="mt-3">
+          <button
+            type="button"
+            className="text-[12px] font-semibold text-primary"
+            onClick={() => setShowHistory((open) => !open)}
+          >
+            {showHistory ? "Hide" : "Show"} reply domain history ({history.length})
+          </button>
+          {showHistory ? (
+            <ul className="mt-2 space-y-1.5 text-[12px]">
+              {history.map((item, index) => (
+                <li key={`${item.at}-${item.action}-${index}`} className="rounded-md border border-border px-2.5 py-1.5">
+                  <span className="font-medium text-foreground">{item.label}</span>
+                  <span className="text-muted-foreground">
+                    {" "}
+                    · {item.actor} · {fmtDateTime(item.at)}
+                    {item.hostname ? ` · ${item.hostname}` : ""}
+                    {item.reason ? ` · ${item.reason}` : ""}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+
+      <p className="mt-2 text-[11px] text-muted-foreground">
+        {domain.active_hostname ? (
+          <>
+            Currently active reply domain: <span className="font-mono">{domain.active_hostname}</span>.{" "}
+          </>
         ) : null}
-        {domain.status === "dns_pending" || domain.status === "failed" || domain.status === "verified" ? (
-          <Btn disabled={busy || !canManage} onClick={() => void test()}>
-            {busy ? "Sending…" : "Test"}
-          </Btn>
-        ) : null}
-      </div>
+        Sender emails and existing conversations are not changed by a failed setup or test.
+      </p>
     </div>
   );
 }
 
-function CopyRow({
-  label,
-  value,
-  copied,
-  onCopy,
-}: {
-  label: string;
-  value: string;
-  copied: string;
-  onCopy: (label: string, value: string) => void;
-}) {
+function CopyBtn({ label, copied, onCopy }: { label: string; copied: boolean; onCopy: () => void }) {
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span className="w-14 text-muted-foreground">{label}</span>
-      <code className="rounded bg-surface px-2 py-0.5">{value}</code>
-      <button type="button" className="font-semibold text-primary" onClick={() => onCopy(label, value)}>
-        {copied === label ? "Copied" : "Copy"}
-      </button>
-    </div>
+    <button type="button" className="font-sans text-[11px] font-semibold text-primary" aria-label={label} onClick={onCopy}>
+      {copied ? "Copied" : "Copy"}
+    </button>
   );
 }

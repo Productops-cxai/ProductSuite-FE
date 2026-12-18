@@ -20,6 +20,11 @@ import {
 } from "../../context/PayFlowAccessContext";
 import type { MenuSection, PayflowNotification } from "../../types";
 import { normalizeMenuRoute } from "../../lib/utils";
+import {
+  ReplyNotificationBody,
+  replyConversationHref,
+  replyDeadlineUrgent,
+} from "../../components/payflow/replies/ReplyNotificationRow";
 
 /** Unsubscribers lives as a tab on Communications, not as its own sidebar row. */
 function withoutUnsubscribersNav(sections: MenuSection[]): MenuSection[] {
@@ -84,28 +89,29 @@ function BellIcon() {
   );
 }
 
-function replyKindLabel(kind?: string | null) {
-  if (kind === "further") return "Further customer reply";
-  if (kind === "reopened") return "Conversation reopened";
-  if (kind === "reply_failed") return "Reply was not delivered";
-  if (kind === "new") return "New customer reply";
-  return null;
-}
-
 function NotificationBell({ replyAware }: { replyAware: boolean }) {
   const navigate = useNavigate();
   const ref = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<PayflowNotification[]>([]);
   const [unread, setUnread] = useState(0);
+  const [serverTime, setServerTime] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
 
   async function refresh() {
     try {
       const res = await listPayflowNotifications();
       setItems(res.notifications || []);
       setUnread(res.unread_count || 0);
+      setServerTime(res.server_time ?? null);
+      setNow(Date.now());
+      setLoadError(false);
     } catch {
-      /* non-blocking */
+      setLoadError(true);
+    } finally {
+      setLoaded(true);
     }
   }
 
@@ -122,11 +128,20 @@ function NotificationBell({ replyAware }: { replyAware: boolean }) {
 
   useEffect(() => {
     if (!open) return;
+    const tick = window.setInterval(() => setNow(Date.now()), 30_000);
     const onDoc = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
     document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      window.clearInterval(tick);
+      document.removeEventListener("mousedown", onDoc);
+      document.removeEventListener("keydown", onKey);
+    };
   }, [open]);
 
   // Unread AI decisions stay until the backend clears them. They are not Human Review.
@@ -141,14 +156,21 @@ function NotificationBell({ replyAware }: { replyAware: boolean }) {
     void (async () => {
       if (!adaptive && !n.read) {
         try {
-          await markPayflowNotificationRead(n.id);
-          setItems((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: true } : x)));
+          const updated = await markPayflowNotificationRead(n.id);
+          setItems((prev) =>
+            prev.map((x) => (x.id === n.id ? { ...x, ...updated, read: true } : x)),
+          );
           setUnread((c) => Math.max(0, c - 1));
         } catch {
           /* ignore */
         }
       }
       setOpen(false);
+      if (n.notification_type === "customer_reply" || n.customer_reply) {
+        const href = replyConversationHref(n);
+        if (href) navigate(href);
+        return;
+      }
       const text = `${n.title || ""} ${n.body || ""}`.toLowerCase();
       const senderAlert =
         n.client_id != null &&
@@ -193,7 +215,7 @@ function NotificationBell({ replyAware }: { replyAware: boolean }) {
       {open && (
         <div
           role="menu"
-          className="absolute right-0 z-40 mt-2 flex w-[min(340px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-panel dark:border-slate-700 dark:bg-slate-900"
+          className="absolute right-0 z-40 mt-2 flex w-[min(400px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-panel dark:border-slate-700 dark:bg-slate-900"
         >
           <div className="shrink-0 border-b border-slate-100 px-3 py-2.5 dark:border-slate-800">
             <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
@@ -229,60 +251,62 @@ function NotificationBell({ replyAware }: { replyAware: boolean }) {
             ) : null}
             {shown.length === 0 && awaitingDecision.length === 0 ? (
               <p className="px-3 py-4 text-[12px] text-slate-500">
-                Nothing needs a decision. Automation is running within governance.
+                {!loaded
+                  ? "Loading notifications…"
+                  : loadError
+                    ? "Notifications could not be loaded."
+                    : "Nothing needs a decision. Automation is running within governance."}
               </p>
             ) : (
-              shown.map((n) => (
-                <button
-                  key={n.id}
-                  type="button"
-                  role="menuitem"
-                  className={`flex w-full items-start gap-2 px-3 py-2.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800 ${
-                    n.read ? "opacity-75" : ""
-                  }`}
-                  onClick={() => openNotification(n, false)}
-                >
-                  <span
-                    className={`mt-1.5 size-1.5 shrink-0 rounded-full ${
-                      n.read ? "bg-transparent" : "bg-red-500"
-                    }`}
-                    aria-hidden
-                  />
-                  <span className="flex min-w-0 flex-col items-start gap-0.5">
-                    <span className="text-[12px] font-medium text-slate-900 dark:text-slate-100">
-                      {n.title}
+              shown.map((n) => {
+                const isReply = n.notification_type === "customer_reply" || Boolean(n.customer_reply);
+                const urgent = isReply && replyDeadlineUrgent(n, serverTime, now);
+                return (
+                  <button
+                    key={n.id}
+                    type="button"
+                    role="menuitem"
+                    className={`flex w-full items-start gap-2 px-3 py-2.5 text-left ${
+                      urgent
+                        ? "border-l-2 border-l-amber-500 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/30 dark:hover:bg-amber-950/50"
+                        : "hover:bg-slate-50 dark:hover:bg-slate-800"
+                    } ${n.read && !urgent ? "opacity-75" : ""}`}
+                    onClick={() => openNotification(n, false)}
+                  >
+                    <span
+                      className={`mt-1.5 size-1.5 shrink-0 rounded-full ${
+                        n.read ? "bg-transparent" : "bg-red-500"
+                      }`}
+                      aria-hidden
+                    />
+                    <span className="flex min-w-0 flex-col items-start gap-0.5">
+                      {isReply ? (
+                        <ReplyNotificationBody notification={n} serverTime={serverTime} now={now} />
+                      ) : (
+                        <>
+                          <span className="text-[12px] font-medium text-slate-900 dark:text-slate-100">
+                            {n.title}
+                          </span>
+                          {n.body && (
+                            <span className="line-clamp-2 text-[11px] text-slate-500">{n.body}</span>
+                          )}
+                        </>
+                      )}
                     </span>
-                    {n.body && (
-                      <span className="line-clamp-2 text-[11px] text-slate-500">{n.body}</span>
-                    )}
-                    {n.customer_reply ? (
-                      <span className="text-[11px] text-slate-500">
-                        {replyKindLabel(n.customer_reply.reply_kind)}
-                        {n.customer_reply.acknowledgment
-                          ? ` · ${
-                              n.customer_reply.acknowledgment.status === "pending" &&
-                              n.customer_reply.acknowledgment.minutes_left != null
-                                ? `Pending — Auto-ack in ${n.customer_reply.acknowledgment.minutes_left}m`
-                                : n.customer_reply.acknowledgment.label
-                            }`
-                          : ""}
-                        {n.customer_reply.resolved
-                          ? ` · Resolved${n.customer_reply.resolved_by ? ` by ${n.customer_reply.resolved_by}` : ""}`
-                          : ""}
-                      </span>
-                    ) : null}
-                  </span>
-                </button>
-              ))
+                  </button>
+                );
+              })
             )}
           </div>
           <div className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-100 px-3 py-2 dark:border-slate-800">
             <span className="text-[11px] text-slate-400">
-              {shown.length + awaitingDecision.length > 0
-                ? `${shown.length + awaitingDecision.length} notification${
-                    shown.length + awaitingDecision.length === 1 ? "" : "s"
-                  }`
-                : "Notifications"}
+              {loadError && items.length > 0
+                ? "Couldn't refresh. Showing the last list."
+                : shown.length + awaitingDecision.length > 0
+                  ? `${shown.length + awaitingDecision.length} notification${
+                      shown.length + awaitingDecision.length === 1 ? "" : "s"
+                    }`
+                  : "Notifications"}
             </span>
             {unread > 0 && (
               <button
@@ -293,6 +317,9 @@ function NotificationBell({ replyAware }: { replyAware: boolean }) {
                     .then((res) => {
                       setItems(res.notifications || []);
                       setUnread(res.unread_count || 0);
+                      setServerTime(res.server_time ?? null);
+                      setNow(Date.now());
+                      setLoadError(false);
                     })
                     .catch(() => undefined);
                 }}
@@ -365,6 +392,7 @@ function AccountMenu({
   assignedClientCount: number;
   align?: "left" | "right" | "rail";
 }) {
+  const { realIsOperationsAdmin, previewRole, setPreviewRole } = usePayFlowAccess();
   if (!open) return null;
   const position =
     align === "right"
@@ -390,22 +418,57 @@ function AccountMenu({
         My Profile
       </button>
       <div className="mx-3 my-1 h-px bg-slate-100 dark:bg-slate-800" />
-      <div className="px-4 pb-1 pt-1.5 text-[0.68rem] font-semibold tracking-[0.08em] text-slate-400">
-        YOUR ROLE
-      </div>
-      <div className="flex items-center justify-between gap-3 px-4 py-1.5 text-sm">
-        <span className="font-medium text-slate-900 dark:text-slate-100">
-          {roleLabel} · {userName}
-        </span>
-        <span className="shrink-0 text-sm font-medium text-primary">Active</span>
-      </div>
-      <p className="px-4 pb-2 text-xs leading-snug text-slate-400">
-        {isOperationsAdmin
-          ? "Operations Admin can manage all clients and configuration."
-          : assignedClientCount > 0
-            ? `You can access ${assignedClientCount} assigned client${assignedClientCount === 1 ? "" : "s"}.`
-            : "Supervisors only see assigned clients."}
-      </p>
+      {realIsOperationsAdmin ? (
+        <>
+          <div className="px-4 pb-1 pt-1.5 text-[0.68rem] font-semibold tracking-[0.08em] text-slate-400">
+            PREVIEW ROLE
+          </div>
+          {(
+            [
+              ["operations_admin", "Operations Admin"],
+              ["supervisor", "Supervisor"],
+              ["collection_agent", "Collection Agent"],
+            ] as const
+          ).map(([value, label]) => {
+            const active = (previewRole || "operations_admin") === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                role="menuitem"
+                className="flex w-full items-center justify-between gap-3 px-4 py-1.5 text-left text-sm hover:bg-slate-50 dark:hover:bg-slate-800"
+                onClick={() => setPreviewRole(value)}
+              >
+                <span className="font-medium text-slate-900 dark:text-slate-100">{label}</span>
+                {active ? <span className="shrink-0 text-sm font-medium text-primary">Active</span> : null}
+              </button>
+            );
+          })}
+          <p className="px-4 pb-2 text-xs leading-snug text-slate-400">
+            Supervisors and Collection Agents only see assigned clients. This preview changes menus and
+            actions. Your login stays {userName}.
+          </p>
+        </>
+      ) : (
+        <>
+          <div className="px-4 pb-1 pt-1.5 text-[0.68rem] font-semibold tracking-[0.08em] text-slate-400">
+            YOUR ROLE
+          </div>
+          <div className="flex items-center justify-between gap-3 px-4 py-1.5 text-sm">
+            <span className="font-medium text-slate-900 dark:text-slate-100">
+              {roleLabel} · {userName}
+            </span>
+            <span className="shrink-0 text-sm font-medium text-primary">Active</span>
+          </div>
+          <p className="px-4 pb-2 text-xs leading-snug text-slate-400">
+            {isOperationsAdmin
+              ? "Operations Admin can manage all clients and configuration."
+              : assignedClientCount > 0
+                ? `You can access ${assignedClientCount} assigned client${assignedClientCount === 1 ? "" : "s"}.`
+                : "Supervisors and Collection Agents only see assigned clients."}
+          </p>
+        </>
+      )}
       <div className="mx-3 my-1 h-px bg-slate-100 dark:bg-slate-800" />
       <button
         type="button"
@@ -552,11 +615,14 @@ function SidebarPanel({
     };
   }, [accountOpen]);
 
-  const scopeHint = isOperationsAdmin
-    ? "All clients in view"
-    : assignedClientCount === 1
-      ? "1 assigned client"
-      : `${assignedClientCount} assigned clients`;
+  const { previewRole } = usePayFlowAccess();
+  const scopeHint = previewRole
+    ? "Preview only — login unchanged"
+    : isOperationsAdmin
+      ? "All clients in view"
+      : assignedClientCount === 1
+        ? "1 assigned client"
+        : `${assignedClientCount} assigned clients`;
 
   return (
     <>
@@ -638,9 +704,9 @@ function SidebarPanel({
 
 function PayFlowShell() {
   const { user, logout } = useAuth();
-  const { loading, error, menus, roleLabel, isOperationsAdmin, access } = usePayFlowAccess();
-  const canViewCompliance =
-    Boolean(access?.is_operations_admin) || (access?.all_permissions || []).includes("view_rules");
+  const { loading, error, menus, roleLabel, isOperationsAdmin, previewRole, setPreviewRole, hasPermission, access } =
+    usePayFlowAccess();
+  const canViewCompliance = hasPermission("view_rules");
   const navigate = useNavigate();
   const location = useLocation();
   const routePerms = permissionsForPath(location.pathname);
@@ -733,7 +799,14 @@ function PayFlowShell() {
   const navSections = withoutUnsubscribersNav(withComplianceRulesNav(menus, canViewCompliance))
     .map((section) => ({
       ...section,
-      items: section.items.filter((item) => item.key !== "worker_logs"),
+      items: section.items.filter((item) => {
+        if (item.key === "worker_logs") return false;
+        if (!previewRole) return true;
+        if (item.key === "compliance_audit" || item.route.startsWith("/payflow/compliance-audit")) return false;
+        const needed = permissionsForPath(item.route);
+        if (!needed) return true;
+        return hasPermission(needed);
+      }),
     }))
     .filter((section) => section.items.length > 0);
 
@@ -749,8 +822,9 @@ function PayFlowShell() {
   };
 
   const headerClientCount = clientCount;
-  const headerCountLabel =
-    headerClientCount == null
+  const headerCountLabel = previewRole
+    ? `Previewing ${roleLabel}`
+    : headerClientCount == null
       ? "…"
       : `${headerClientCount} client${headerClientCount === 1 ? "" : "s"}`;
 
@@ -797,16 +871,19 @@ function PayFlowShell() {
               className="size-8 shrink-0 object-contain md:hidden"
             />
             <span className="hidden truncate text-[12px] text-slate-400 lg:inline">
-              Collections operations ·{" "}
-              <strong className="font-medium text-slate-700 dark:text-slate-300">
-                {headerCountLabel}
-              </strong>{" "}
-              in view
+              {previewRole ? (
+                <strong className="font-medium text-slate-700 dark:text-slate-300">{headerCountLabel}</strong>
+              ) : (
+                <>
+                  Collections operations ·{" "}
+                  <strong className="font-medium text-slate-700 dark:text-slate-300">{headerCountLabel}</strong> in view
+                </>
+              )}
             </span>
           </div>
           <div className="relative z-30 flex shrink-0 items-center gap-1 overflow-visible sm:gap-2.5">
             <ProductSwitcher current="PAYFLOW" variant="product" />
-            <NotificationBell replyAware={(access?.all_permissions || []).includes("view_customer_replies") || Boolean(access?.is_operations_admin)} />
+            <NotificationBell replyAware={hasPermission("view_customer_replies")} />
             <span className="mx-1 hidden h-7 w-px bg-slate-200 dark:bg-slate-700 lg:block" aria-hidden />
             <div className="relative" ref={headerAccountRef}>
               <button
@@ -846,6 +923,17 @@ function PayFlowShell() {
           </div>
         </header>
         <main className="relative min-w-0 flex-1 overflow-x-hidden">
+          {previewRole ? (
+            <div className="border-b border-warning/30 bg-warning/10 px-4 py-2 text-[12px] text-foreground sm:px-5 lg:px-9">
+              <span>
+                Previewing <strong>{roleLabel}</strong>. Menus and actions follow that built-in role. Your login is
+                still Operations Admin, so lists and API calls are not limited to assigned clients.
+              </span>{" "}
+              <button type="button" className="font-semibold text-primary" onClick={() => setPreviewRole("operations_admin")}>
+                Back to Operations Admin
+              </button>
+            </div>
+          ) : null}
           <div className="mx-auto w-full max-w-[1280px] px-4 py-6 sm:px-5 sm:py-7 lg:px-10 lg:py-9">
             {routePerms ? (
               <RequirePayflowPermission anyOf={routePerms}>
