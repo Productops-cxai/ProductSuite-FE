@@ -9,6 +9,13 @@ import {
 } from "react";
 import { Link } from "react-router-dom";
 import { getPayflowAccessContext, getPayflowMenus } from "../api/payflow";
+import {
+  previewPermissionSet,
+  previewRoleLabel,
+  readPreviewRole,
+  writePreviewRole,
+  type PreviewRole,
+} from "../lib/role-preview";
 import type { MenuSection, PayflowAccessContext } from "../types";
 
 interface PayFlowContextValue {
@@ -16,7 +23,12 @@ interface PayFlowContextValue {
   error: string | null;
   access: PayflowAccessContext | null;
   menus: MenuSection[];
+  /** False while an Operations Admin is previewing Supervisor or Collection Agent. */
   isOperationsAdmin: boolean;
+  /** The signed-in account, ignoring the preview. */
+  realIsOperationsAdmin: boolean;
+  previewRole: PreviewRole | null;
+  setPreviewRole: (role: PreviewRole | "operations_admin") => void;
   roleLabel: string;
   permissions: string[];
   hasPermission: (code: string | string[]) => boolean;
@@ -33,6 +45,7 @@ export function PayFlowAccessProvider({ children }: { children: ReactNode }) {
   const [access, setAccess] = useState<PayflowAccessContext | null>(null);
   const [menus, setMenus] = useState<MenuSection[]>([]);
   const [tick, setTick] = useState(0);
+  const [previewRole, setPreviewRoleState] = useState<PreviewRole | null>(() => readPreviewRole());
 
   useEffect(() => {
     let cancelled = false;
@@ -60,28 +73,56 @@ export function PayFlowAccessProvider({ children }: { children: ReactNode }) {
     };
   }, [tick]);
 
-  const permissions = access?.all_permissions || [];
+  const realIsOperationsAdmin = Boolean(access?.is_operations_admin);
+  const activePreview = realIsOperationsAdmin ? previewRole : null;
+  const previewPerms = previewPermissionSet(activePreview);
+  const permissions = previewPerms ? [...previewPerms] : access?.all_permissions || [];
+
+  useEffect(() => {
+    if (loading) return;
+    if (!realIsOperationsAdmin && previewRole) {
+      writePreviewRole(null);
+      setPreviewRoleState(null);
+    }
+  }, [loading, realIsOperationsAdmin, previewRole]);
+
+  const setPreviewRole = useCallback(
+    (role: PreviewRole | "operations_admin") => {
+      if (!realIsOperationsAdmin) return;
+      const next = role === "operations_admin" ? null : role;
+      writePreviewRole(next);
+      setPreviewRoleState(next);
+    },
+    [realIsOperationsAdmin],
+  );
 
   const hasPermission = useCallback(
     (code: string | string[]) => {
+      if (previewPerms) {
+        const needed = Array.isArray(code) ? code : [code];
+        if (needed.length === 0) return true;
+        return needed.some((item) => previewPerms.has(item));
+      }
       if (access?.is_operations_admin) return true;
       const needed = Array.isArray(code) ? code : [code];
       if (needed.length === 0) return true;
-      const held = new Set(permissions);
+      const held = new Set(access?.all_permissions || []);
       return needed.some((c) => held.has(c));
     },
-    [permissions, access?.is_operations_admin],
+    [previewPerms, access?.is_operations_admin, access?.all_permissions],
   );
 
   const hasClientPermission = useCallback(
     (code: string, clientId?: number | null) => {
+      // A preview only hides actions. It does not call the API as that role.
+      if (previewPerms) return previewPerms.has(code);
       // Platform-wide roles have an empty permissions_by_client map; BE still allows them.
       if (access?.is_operations_admin) return true;
       if (clientId == null) return false;
       const held = access?.permissions_by_client?.[String(clientId)] || [];
       return held.includes(code);
     },
-    [access?.is_operations_admin, access?.permissions_by_client],
+    [previewPerms, access?.is_operations_admin, access?.permissions_by_client],
   );
 
   const value = useMemo<PayFlowContextValue>(
@@ -90,14 +131,28 @@ export function PayFlowAccessProvider({ children }: { children: ReactNode }) {
       error,
       access,
       menus,
-      isOperationsAdmin: Boolean(access?.is_operations_admin),
-      roleLabel: access?.role?.name || "PayFlow User",
+      isOperationsAdmin: realIsOperationsAdmin && !activePreview,
+      realIsOperationsAdmin,
+      previewRole: activePreview,
+      setPreviewRole,
+      roleLabel: activePreview ? previewRoleLabel(activePreview) : access?.role?.name || "PayFlow User",
       permissions,
       hasPermission,
       hasClientPermission,
       refresh: () => setTick((t) => t + 1),
     }),
-    [loading, error, access, menus, permissions, hasPermission, hasClientPermission],
+    [
+      loading,
+      error,
+      access,
+      menus,
+      realIsOperationsAdmin,
+      activePreview,
+      setPreviewRole,
+      permissions,
+      hasPermission,
+      hasClientPermission,
+    ],
   );
 
   return <PayFlowContext.Provider value={value}>{children}</PayFlowContext.Provider>;

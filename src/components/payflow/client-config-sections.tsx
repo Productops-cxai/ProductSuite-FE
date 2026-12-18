@@ -28,7 +28,7 @@ import {
   fetchStates,
   getCountryMeta,
 } from "../../lib/geo-api";
-import type { PayflowClientMapping, PayflowUser } from "../../types";
+import type { PayflowClientMapping, PayflowClientSupervisor, PayflowUser } from "../../types";
 
 export type ClientTypeLabel = "First Party" | "Third Party";
 export type AiModeLabel = "Autopilot" | "Supervised AI";
@@ -186,6 +186,7 @@ export interface SectionProps {
   patch: (p: Partial<ClientDraft>) => void;
   patchConfig: (p: Partial<ClientDraftConfig>) => void;
   supervisorUsers?: PayflowUser[];
+  assignedUsers?: PayflowClientSupervisor[];
   payflowFields?: string[];
   governanceRules?: string[];
   readOnly?: boolean;
@@ -2015,6 +2016,7 @@ export function SupervisorSection({
   draft,
   patch,
   supervisorUsers = [],
+  assignedUsers = [],
   readOnly,
 }: SectionProps) {
   const toggle = (userId: string) =>
@@ -2041,6 +2043,16 @@ export function SupervisorSection({
         )}
         {supervisorUsers.map((user) => {
           const selected = draft.supervisorUserIds.includes(String(user.id));
+          const assignment = assignedUsers.find((item) => item.user_id === String(user.id));
+          const portfolioNote = !selected
+            ? ""
+            : assignment?.portfolio_restricted
+              ? assignment.portfolio_ids?.length
+                ? ` · ${assignment.portfolio_ids.length} portfolio${assignment.portfolio_ids.length === 1 ? "" : "s"}`
+                : " · no portfolios"
+              : assignment
+                ? " · all portfolios"
+                : "";
           return (
             <label
               key={user.id}
@@ -2057,6 +2069,7 @@ export function SupervisorSection({
               <span className="ml-auto text-[11px] text-muted-foreground">
                 {user.role_name ? `${user.role_name} · ` : ""}
                 {user.status_label || user.status}
+                {portfolioNote}
               </span>
             </label>
           );
