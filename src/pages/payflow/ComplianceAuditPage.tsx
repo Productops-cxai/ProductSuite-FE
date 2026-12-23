@@ -31,12 +31,10 @@ const ENTITY_TYPES = [
   { value: "override", label: "Override" },
 ];
 
-function digits(value: string) {
-  return value.replace(/\D/g, "");
-}
-
 function optionalId(value: string) {
-  return value ? Number(value) : undefined;
+  const trimmed = value.trim();
+  if (!trimmed || !/^\d+$/.test(trimmed)) return undefined;
+  return Number(trimmed);
 }
 
 function stamp(value: string | null) {
@@ -68,11 +66,10 @@ function IdFilter({
     <label className="flex h-9 w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2.5 shadow-subtle xl:w-auto">
       <span className="shrink-0 text-[11px] font-medium text-muted-foreground">{label}</span>
       <input
-        inputMode="numeric"
         value={value}
         aria-label={label}
         placeholder="Any"
-        onChange={(event) => onChange(digits(event.target.value))}
+        onChange={(event) => onChange(event.target.value)}
         className="w-24 min-w-0 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
       />
     </label>
@@ -82,7 +79,7 @@ function IdFilter({
 export function PayFlowComplianceAuditPage() {
   const { isOperationsAdmin } = usePayFlowAccess();
   const [searchParams] = useSearchParams();
-  const initialRule = digits(searchParams.get("rule_id") || searchParams.get("ruleId") || "");
+  const initialRule = searchParams.get("rule_id") || searchParams.get("ruleId") || "";
   const [query, setQuery] = useState("");
   const [entityType, setEntityType] = useState("");
   const [ruleId, setRuleId] = useState(initialRule);
