@@ -241,7 +241,7 @@ export function PayFlowClientNewPage() {
     setBusy(true);
     setError("");
     try {
-      const id = await ensureDraftSaved();
+      const id = clientId;
       if (step === 5 || complianceTouched) await persistCompliance(id);
       const detail = await getPayflowClient(id);
       setClientId(id);

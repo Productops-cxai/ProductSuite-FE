@@ -262,7 +262,7 @@ export function PayFlowHumanReview() {
         <SearchInput
           value={search}
           onChange={setSearch}
-          placeholder="Search customer, reference or rule"
+          placeholder="Search respective customer account"
           className="w-full md:col-span-2 xl:w-64"
         />
         <FilterSelect
