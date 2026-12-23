@@ -34,6 +34,15 @@ const SORTS: { key: string; label: string }[] = [
   { key: "conversion", label: "Conversion" },
 ];
 
+const KEY_METRIC_KEYS = new Set([
+  "subject",
+  "delivered",
+  "open_rate",
+  "click_rate",
+  "completed",
+  "conversion",
+]);
+
 function cell(row: EmailSubjectRow, key: string) {
   switch (key) {
     case "sent":
@@ -90,6 +99,7 @@ export function EmailSubjectPerformanceSection({
   const [order, setOrder] = useState<"asc" | "desc">("desc");
   const [groupBy, setGroupBy] = useState<"overall" | "client" | "workflow" | "stage">("overall");
   const [trendPeriod, setTrendPeriod] = useState<"daily" | "weekly">("daily");
+  const [allMetrics, setAllMetrics] = useState(false);
   const [data, setData] = useState<EmailSubjectsResponse | null>(null);
   const [trend, setTrend] = useState<EmailSubjectsTrendResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -205,6 +215,21 @@ export function EmailSubjectPerformanceSection({
     }
     setSort(key);
     setOrder(key === "subject" ? "asc" : "desc");
+  }
+
+  const displayedColumns = allMetrics
+    ? SORTS
+    : SORTS.filter((column) => KEY_METRIC_KEYS.has(column.key));
+
+  function toggleMetrics() {
+    setAllMetrics((current) => {
+      const next = !current;
+      if (!next && !KEY_METRIC_KEYS.has(sort)) {
+        setSort("completed");
+        setOrder("desc");
+      }
+      return next;
+    });
   }
 
   const leaders = [
@@ -452,14 +477,21 @@ export function EmailSubjectPerformanceSection({
         <p className="text-[12px] text-slate-500 dark:text-slate-400">
           {loading ? "Loading subjects…" : `${formatCount(data?.total ?? 0)} subjects`}
         </p>
-        <EmailInsightPanel label="AI insight for this selection" request={{ ...filters, scope: "section" }} />
+        <button
+          type="button"
+          onClick={toggleMetrics}
+          className="inline-flex items-center gap-1 text-[12px] font-medium text-slate-600 hover:text-primary dark:text-slate-300"
+        >
+          {allMetrics ? "Key metrics" : "All metrics"}
+          <span aria-hidden="true">{allMetrics ? "▴" : "▾"}</span>
+        </button>
       </div>
 
       <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">
-        <table className="min-w-[920px] w-full text-left text-[12.5px]">
+        <table className={`${allMetrics ? "min-w-[920px]" : "min-w-[800px]"} w-full text-left text-[12.5px]`}>
           <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500 dark:bg-slate-950 dark:text-slate-400">
             <tr>
-              {SORTS.map((column) => (
+              {displayedColumns.map((column) => (
                 <th key={column.key} className="px-3 py-2 font-semibold" aria-sort={sort === column.key ? (order === "asc" ? "ascending" : "descending") : "none"}>
                   <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleSort(column.key)}>
                     {column.label}
@@ -473,7 +505,7 @@ export function EmailSubjectPerformanceSection({
           <tbody>
             {!loading && (data?.rows.length ?? 0) === 0 ? (
               <tr>
-                <td colSpan={SORTS.length + 1} className="px-3 py-8 text-center text-slate-500">
+                <td colSpan={displayedColumns.length + 1} className="px-3 py-8 text-center text-slate-500">
                   No email subjects match these filters.
                 </td>
               </tr>
@@ -498,7 +530,7 @@ export function EmailSubjectPerformanceSection({
                       request={{ ...filters, scope: "subject", subject_key: row.subject_key }}
                     />
                   </td>
-                  {SORTS.slice(1).map((column) => (
+                  {displayedColumns.slice(1).map((column) => (
                     <td key={column.key} className="tabular px-3 py-2.5 text-slate-700 dark:text-slate-200">
                       {cell(row, column.key)}
                     </td>
