@@ -67,6 +67,8 @@ export function PayFlowClientNewPage() {
   const [draft, setDraft] = useState<ClientDraft>(emptyDraft());
   const [clientId, setClientId] = useState<number | null>(null);
   const [supervisors, setSupervisors] = useState<PayflowUser[]>([]);
+  // False for someone who may not list users: the API assigns them to the client they create.
+  const [canAssignUsers, setCanAssignUsers] = useState(false);
   const [governanceRules, setGovernanceRules] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -79,9 +81,10 @@ export function PayFlowClientNewPage() {
     // Loaded separately: someone who may create clients but not manage users gets
     // a 403 on the user list, and that must not also empty the governance rules.
     listPayflowUsers()
-      .then((users) =>
-        setSupervisors((users.users || []).filter((u) => u.role_scope === "client_scoped")),
-      )
+      .then((users) => {
+        setSupervisors((users.users || []).filter((u) => u.role_scope === "client_scoped"));
+        setCanAssignUsers(true);
+      })
       .catch(() => {
         /* no user list: the creator is assigned to the client by the API */
       });
@@ -119,14 +122,15 @@ export function PayFlowClientNewPage() {
   const issues: string[] = [];
   issues.push(...postalIssues);
   issues.push(...brandingIssues);
-  if (draft.supervisorUserIds.length === 0) issues.push("Assign at least one supervisor");
+  if (canAssignUsers && draft.supervisorUserIds.length === 0) issues.push("Assign at least one supervisor");
   if (!draft.config.dataSource) {
     issues.push("Select CRM or ACE as the primary data source");
   } else if (draft.config.connection !== "Connected") {
     issues.push(`Connect the ${draft.config.dataSource} data source before activation`);
   }
 
-  async function ensureDraftSaved(): Promise<number> {
+  /** Checks the required profile fields without saving anything. */
+  function checkedPayload() {
     const payload = draftToUpdatePayload(draft);
     if (
       !payload.name ||
@@ -190,6 +194,16 @@ export function PayFlowClientNewPage() {
     if (postalError) {
       throw new ApiError(400, postalError);
     }
+    return payload;
+  }
+
+  /** Saves the client as a Draft. Only for Save as Draft, Save and stay, and Activate. */
+  async function ensureDraftSaved(): Promise<number> {
+    const payload = {
+      ...checkedPayload(),
+      // An empty list would remove the creator the API has just assigned.
+      ...(canAssignUsers ? {} : { supervisor_user_ids: undefined }),
+    };
     if (clientId == null) {
       const created = await createPayflowClient({
         name: payload.name,
@@ -228,7 +242,8 @@ export function PayFlowClientNewPage() {
     setBusy(true);
     setError("");
     try {
-      await ensureDraftSaved();
+      const id = await ensureDraftSaved();
+      if (complianceTouched) await persistCompliance(id);
       navigate("/payflow/clients");
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Failed to save draft");
@@ -237,15 +252,38 @@ export function PayFlowClientNewPage() {
     }
   }
 
-  async function continueNext() {
+  /** SendGrid and the logo need a saved client, so the user can save here and stay. */
+  async function saveDraftAndStay() {
     setBusy(true);
     setError("");
     try {
       const id = await ensureDraftSaved();
+      if (complianceTouched) await persistCompliance(id);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : "Failed to save draft");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function continueNext() {
+    setError("");
+    // A new client is not saved by Continue: it becomes a Draft only when the user saves it.
+    if (clientId == null) {
+      try {
+        checkedPayload();
+        setStep((s) => Math.min(steps.length - 1, s + 1));
+      } catch (err) {
+        setError(err instanceof ApiError ? err.detail : "Check the client profile");
+      }
+      return;
+    }
+    // Already saved by the user: keep the saved Draft up to date.
+    setBusy(true);
+    try {
+      const id = await ensureDraftSaved();
       if (step === 5 || complianceTouched) await persistCompliance(id);
-      const detail = await getPayflowClient(id);
-      setClientId(id);
-      setDraft(draftFromDetail(detail));
+      setDraft(draftFromDetail(await getPayflowClient(id)));
       setStep((s) => Math.min(steps.length - 1, s + 1));
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Failed to save step");
@@ -404,6 +442,17 @@ export function PayFlowClientNewPage() {
       >
         {step === 0 && <ProfileSection {...sectionProps} />}
         {step === 1 && <DataSourceSection {...sectionProps} />}
+        {step === 2 && clientId == null && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3.5 py-3">
+            <p className="text-[12px] text-muted-foreground">
+              Connecting SendGrid and uploading a logo need a saved client. Save it as a Draft to
+              set them up now, or continue without saving.
+            </p>
+            <Btn onClick={() => void saveDraftAndStay()} disabled={busy}>
+              {busy ? "Saving…" : "Save Draft & Set Up"}
+            </Btn>
+          </div>
+        )}
         {step === 2 && <BrandingSection {...sectionProps} />}
         {step === 3 && <AiGovernanceSection {...sectionProps} />}
         {step === 4 && <SupervisorSection {...sectionProps} />}
