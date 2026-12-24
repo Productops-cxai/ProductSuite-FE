@@ -5,9 +5,9 @@ export function PayFlowAccountImportPage() {
   return (
     <>
       <PageHeader
-        breadcrumb={[{ label: "Accounts / Cases", to: "/payflow/cases" }, { label: "Upload Daily CRM File" }]}
-        title="Upload Daily CRM File"
-        description="Provide the latest CRM account data. Existing accounts are refreshed and new accounts are created after you review the preview."
+        breadcrumb={[{ label: "Accounts / Cases", to: "/payflow/cases" }, { label: "Upload Daily File" }]}
+        title="Upload Daily File"
+        description="Provide the latest account data. Existing accounts are refreshed and new accounts are created after you review the preview."
       />
       <ImportFlow kind="account" />
     </>

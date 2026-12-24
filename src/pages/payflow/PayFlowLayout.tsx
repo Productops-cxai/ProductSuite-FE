@@ -148,9 +148,18 @@ function NotificationBell({ replyAware }: { replyAware: boolean }) {
   const awaitingDecision = items.filter(
     (n) => !n.read && n.notification_type === "adaptive_decision_awaiting",
   );
+  const isReply = (n: PayflowNotification) =>
+    n.notification_type === "customer_reply" || Boolean(n.customer_reply);
   const shown = items.filter(
-    (n) => n.read || n.notification_type !== "adaptive_decision_awaiting",
+    (n) => !isReply(n) && (n.read || n.notification_type !== "adaptive_decision_awaiting"),
   );
+  // Reading an entry does not settle it: open inquiries stay above the resolved ones.
+  const replies = items.filter(isReply);
+  const orderedReplies = [
+    ...replies.filter((n) => !n.customer_reply?.resolved),
+    ...replies.filter((n) => n.customer_reply?.resolved),
+  ];
+  const count = awaitingDecision.length + shown.length + replies.length;
 
   function openNotification(n: PayflowNotification, adaptive: boolean) {
     void (async () => {
@@ -191,6 +200,45 @@ function NotificationBell({ replyAware }: { replyAware: boolean }) {
     })();
   }
 
+  function entry(n: PayflowNotification) {
+    const urgent = isReply(n) && replyDeadlineUrgent(n, serverTime, now);
+    const resolved = Boolean(n.customer_reply?.resolved);
+    return (
+      <button
+        key={n.id}
+        type="button"
+        role="menuitem"
+        className={`flex w-full items-start gap-2 px-3 py-2.5 text-left ${
+          urgent
+            ? "border-l-2 border-l-amber-500 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/30 dark:hover:bg-amber-950/50"
+            : "hover:bg-slate-50 dark:hover:bg-slate-800"
+        } ${(n.read || resolved) && !urgent ? "opacity-75" : ""}`}
+        onClick={() => openNotification(n, false)}
+      >
+        <span
+          className={`mt-1.5 size-1.5 shrink-0 rounded-full ${
+            n.read ? "bg-transparent" : "bg-red-500"
+          }`}
+          aria-hidden
+        />
+        <span className="flex min-w-0 flex-col items-start gap-0.5">
+          {isReply(n) ? (
+            <ReplyNotificationBody notification={n} serverTime={serverTime} now={now} />
+          ) : (
+            <>
+              <span className="text-[12px] font-medium text-slate-900 dark:text-slate-100">
+                {n.title}
+              </span>
+              {n.body && (
+                <span className="line-clamp-2 text-[11px] text-slate-500">{n.body}</span>
+              )}
+            </>
+          )}
+        </span>
+      </button>
+    );
+  }
+
   return (
     <div className="relative" ref={ref}>
       <button
@@ -219,7 +267,11 @@ function NotificationBell({ replyAware }: { replyAware: boolean }) {
         >
           <div className="shrink-0 border-b border-slate-100 px-3 py-2.5 dark:border-slate-800">
             <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
-              {awaitingDecision.length > 0 ? "Awaiting your review" : "Needs your attention"}
+              {awaitingDecision.length > 0
+                ? "Awaiting your review"
+                : shown.length === 0 && replies.length > 0
+                  ? "Customer replies"
+                  : "Needs your attention"}
             </p>
           </div>
           <div className="max-h-[min(420px,calc(100vh-9rem))] overflow-y-auto overscroll-contain py-1">
@@ -249,7 +301,7 @@ function NotificationBell({ replyAware }: { replyAware: boolean }) {
                 </p>
               </div>
             ) : null}
-            {shown.length === 0 && awaitingDecision.length === 0 ? (
+            {count === 0 ? (
               <p className="px-3 py-4 text-[12px] text-slate-500">
                 {!loaded
                   ? "Loading notifications…"
@@ -258,54 +310,40 @@ function NotificationBell({ replyAware }: { replyAware: boolean }) {
                     : "Nothing needs a decision. Automation is running within governance."}
               </p>
             ) : (
-              shown.map((n) => {
-                const isReply = n.notification_type === "customer_reply" || Boolean(n.customer_reply);
-                const urgent = isReply && replyDeadlineUrgent(n, serverTime, now);
-                return (
-                  <button
-                    key={n.id}
-                    type="button"
-                    role="menuitem"
-                    className={`flex w-full items-start gap-2 px-3 py-2.5 text-left ${
-                      urgent
-                        ? "border-l-2 border-l-amber-500 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/30 dark:hover:bg-amber-950/50"
-                        : "hover:bg-slate-50 dark:hover:bg-slate-800"
-                    } ${n.read && !urgent ? "opacity-75" : ""}`}
-                    onClick={() => openNotification(n, false)}
-                  >
-                    <span
-                      className={`mt-1.5 size-1.5 shrink-0 rounded-full ${
-                        n.read ? "bg-transparent" : "bg-red-500"
-                      }`}
-                      aria-hidden
-                    />
-                    <span className="flex min-w-0 flex-col items-start gap-0.5">
-                      {isReply ? (
-                        <ReplyNotificationBody notification={n} serverTime={serverTime} now={now} />
-                      ) : (
-                        <>
-                          <span className="text-[12px] font-medium text-slate-900 dark:text-slate-100">
-                            {n.title}
-                          </span>
-                          {n.body && (
-                            <span className="line-clamp-2 text-[11px] text-slate-500">{n.body}</span>
-                          )}
-                        </>
-                      )}
-                    </span>
-                  </button>
-                );
-              })
+              shown.map(entry)
             )}
+            {replies.length > 0 ? (
+              <>
+                {awaitingDecision.length + shown.length > 0 ? (
+                  <div className="mt-1 border-t border-slate-100 px-3 pt-2.5 pb-1 dark:border-slate-800">
+                    <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+                      Customer replies
+                    </p>
+                  </div>
+                ) : null}
+                {orderedReplies.map(entry)}
+              </>
+            ) : null}
           </div>
+          {replyAware ? (
+            <button
+              type="button"
+              role="menuitem"
+              className="shrink-0 border-t border-slate-100 px-3 py-2.5 text-left text-[12px] font-medium text-slate-900 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-100 dark:hover:bg-slate-800"
+              onClick={() => {
+                setOpen(false);
+                navigate("/payflow/comms?tab=replies");
+              }}
+            >
+              View all customer replies
+            </button>
+          ) : null}
           <div className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-100 px-3 py-2 dark:border-slate-800">
             <span className="text-[11px] text-slate-400">
               {loadError && items.length > 0
                 ? "Couldn't refresh. Showing the last list."
-                : shown.length + awaitingDecision.length > 0
-                  ? `${shown.length + awaitingDecision.length} notification${
-                      shown.length + awaitingDecision.length === 1 ? "" : "s"
-                    }`
+                : count > 0
+                  ? `${count} notification${count === 1 ? "" : "s"}`
                   : "Notifications"}
             </span>
             {unread > 0 && (

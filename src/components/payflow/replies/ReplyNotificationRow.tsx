@@ -4,7 +4,7 @@ import { ackMinutesLeft, ackText, elapsed, fmtDateTime } from "./reply-format";
 
 export function replyKindLabel(kind?: string | null) {
   if (kind === "further") return "Further customer reply";
-  if (kind === "reopened") return "Customer replied again";
+  if (kind === "reopened") return "Conversation reopened";
   if (kind === "reply_failed") return "Reply was not delivered";
   if (kind === "new") return "New customer reply";
   return "Customer reply";

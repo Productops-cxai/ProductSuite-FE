@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError } from "../../api/client";
 import {
+  getPayflowDashboard,
   listPayflowAccounts,
   listPayflowComms,
   listPayflowReviews,
@@ -9,6 +10,7 @@ import {
   listPayflowWorkflows,
   type PayflowCommListParams,
 } from "../../api/payflow";
+import { accountActionText } from "../../lib/adaptive-workflow";
 import { dateRangeOrderError, resolveCommDateBounds } from "../../lib/comm-query";
 import { displayedFrom, failoverCue } from "../../lib/sender-attribution";
 import { portfolioIdsByName, subClientNames } from "../../lib/sub-clients";
@@ -26,6 +28,7 @@ import {
   FilterBar,
   FilterMultiSelect,
   FilterSelect,
+  KpiCard,
   Panel,
   SearchInput,
   StatusPill,
@@ -36,7 +39,10 @@ import {
 } from "./lovable/payflow-ui";
 import type {
   PayflowAccount,
+  PayflowAccountsIntake,
   PayflowCommunication,
+  PayflowDashboardResponse,
+  PayflowPortfolio,
   PayflowReview,
   PayflowRule,
   PayflowStrategy,
@@ -83,6 +89,297 @@ function reviewStatusTone(status: string): Tone {
   return "neutral";
 }
 
+const FUNNEL_DAYS = "30d";
+/** Above this many accounts the balance is not added up in the browser. */
+const MAX_ACCOUNTS_TO_SUM = 2000;
+
+function kpiValue(data: PayflowDashboardResponse | null, id: string): number | null {
+  const row = data?.kpis.find((k) => k.id === id);
+  return row ? row.value : null;
+}
+
+function formatCount(value: number | null) {
+  return value == null ? "—" : new Intl.NumberFormat("en-US").format(value);
+}
+
+function formatCompactCurrency(value: number | null) {
+  if (value == null) return "—";
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    notation: value >= 10_000 ? "compact" : "standard",
+    maximumFractionDigits: value >= 10_000 ? 1 : 0,
+  }).format(value);
+}
+
+/** Client detail → Overview. A figure the APIs do not give is left out, not guessed. */
+export function ClientOverviewTab({
+  clientId,
+  clientName,
+  portfolios,
+}: {
+  clientId: number;
+  clientName: string;
+  portfolios: PayflowPortfolio[];
+}) {
+  const [lifetime, setLifetime] = useState<PayflowDashboardResponse | null>(null);
+  const [recent, setRecent] = useState<PayflowDashboardResponse | null>(null);
+  const [intake, setIntake] = useState<PayflowAccountsIntake | null>(null);
+  const [outstanding, setOutstanding] = useState<number | null>(null);
+  const [flagged, setFlagged] = useState<number | null>(null);
+  const [comms, setComms] = useState<PayflowCommunication[] | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setLifetime(null);
+    setRecent(null);
+    setIntake(null);
+    setOutstanding(null);
+    setFlagged(null);
+    setComms(null);
+
+    // Each part loads on its own: a role may see some of these and not others.
+    const accountsPart = listPayflowAccounts({ client_id: clientId, limit: 1 })
+      .then(async (res) => {
+        if (cancelled) return;
+        setIntake(res.intake);
+        const total = res.total ?? 0;
+        const inPortfolios = portfolios.reduce((sum, p) => sum + (p.account_count || 0), 0);
+        if (inPortfolios === total) {
+          setOutstanding(portfolios.reduce((sum, p) => sum + (p.outstanding || 0), 0));
+          return;
+        }
+        // Some accounts sit on the client itself, so the portfolio totals miss them.
+        if (total > MAX_ACCOUNTS_TO_SUM) return;
+        const all = await listPayflowAccounts({ client_id: clientId });
+        if (cancelled) return;
+        setOutstanding(all.accounts.reduce((sum, a) => sum + (a.outstanding_balance || 0), 0));
+      })
+      .catch(() => undefined);
+    const flaggedPart = listPayflowAccounts({ client_id: clientId, human_review: "Yes", limit: 1 })
+      .then((res) => {
+        if (!cancelled) setFlagged(res.total ?? 0);
+      })
+      .catch(() => undefined);
+    const lifetimePart = getPayflowDashboard({ client_id: clientId, date_range: "all" })
+      .then((res) => {
+        if (!cancelled) setLifetime(res);
+      })
+      .catch(() => undefined);
+    const recentPart = getPayflowDashboard({ client_id: clientId, date_range: FUNNEL_DAYS })
+      .then((res) => {
+        if (!cancelled) setRecent(res);
+      })
+      .catch(() => undefined);
+    const commsPart = listPayflowComms({ client_id: clientId, limit: 5 })
+      .then((res) => {
+        if (!cancelled) setComms(res.communications || []);
+      })
+      .catch(() => undefined);
+
+    void Promise.all([accountsPart, flaggedPart, lifetimePart, recentPart, commsPart]).then(() => {
+      if (!cancelled) setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [clientId, portfolios]);
+
+  const accounts = kpiValue(lifetime, "accounts");
+  const activeCases = kpiValue(lifetime, "active_cases");
+  const recovered = kpiValue(lifetime, "recovered");
+  const reviews = kpiValue(lifetime, "reviews");
+  const recoveryRate =
+    recovered != null && outstanding != null && recovered + outstanding > 0
+      ? `${Math.round((recovered / (recovered + outstanding)) * 100)}%`
+      : null;
+  const hasFile = Boolean(intake && intake.files > 0);
+  const funnel = (recent?.funnel || []).filter((s) => s.label !== "Payment Initiated");
+  const funnelMax = Math.max(1, ...funnel.map((s) => s.value));
+  const failedComms = recent?.attention.find((a) => a.id === "failed_comms")?.count ?? 0;
+  const openExceptions = lifetime?.attention.find((a) => a.id === "open_exceptions")?.count ?? 0;
+  const clientQuery = `client=${encodeURIComponent(clientName)}`;
+
+  const summary: [string, string | null][] = [
+    ["Accounts under collection", accounts == null ? null : formatCount(accounts)],
+    ["Outstanding balance", outstanding == null ? null : formatCurrency(outstanding)],
+    ["Amount recovered", recovered == null ? null : formatCurrency(recovered)],
+    ["Recovery rate", recoveryRate],
+    ["Accounts in human review", flagged == null ? null : formatCount(flagged)],
+  ];
+  const summaryRows = summary.filter((row): row is [string, string] => row[1] != null);
+
+  const attention: { key: string; text: string; to?: string }[] = [];
+  if (reviews) {
+    attention.push({
+      key: "reviews",
+      text: `${reviews} human review${reviews === 1 ? "" : "s"} awaiting supervisor decision`,
+      to: `/payflow/review?${clientQuery}&status=${encodeURIComponent("Awaiting Review")}`,
+    });
+  }
+  if (failedComms) {
+    attention.push({
+      key: "failed",
+      text: `${failedComms} failed communication${failedComms === 1 ? "" : "s"} in the last 30 days`,
+      to: `/payflow/comms?${clientQuery}&status=Failed`,
+    });
+  }
+  if (openExceptions) {
+    // No link: the exceptions page has no client filter, so it would show other clients too.
+    attention.push({
+      key: "exceptions",
+      text: `${openExceptions} open operational exception${openExceptions === 1 ? "" : "s"}`,
+    });
+  }
+
+  if (loading) return <p className="text-sm text-muted-foreground">Loading overview…</p>;
+
+  return (
+    <>
+      <Panel
+        title="Latest Source File"
+        description="Every figure on this page is based on the most recently received and assigned file"
+        className="mb-5"
+      >
+        {intake && hasFile ? (
+          <div className="grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <p className="text-eyebrow">File Received</p>
+              <p className="text-[13px] font-semibold text-foreground">{intake.latest_received_at}</p>
+            </div>
+            <div>
+              <p className="text-eyebrow">Assigned To Collections</p>
+              <p className="text-[13px] font-semibold text-foreground">{intake.latest_assigned_at}</p>
+            </div>
+            <div>
+              <p className="text-eyebrow">Accounts In This File</p>
+              <p className="tabular text-[13px] font-semibold text-foreground">
+                {formatCount(intake.accounts_in_files)}
+              </p>
+            </div>
+          </div>
+        ) : (
+          <p className="text-[13px] text-muted-foreground">
+            {intake
+              ? "No account file has been received for this client yet."
+              : "File details could not be loaded."}
+          </p>
+        )}
+      </Panel>
+
+      <div className="mb-5 grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-5">
+        <KpiCard label="Customer Accounts" value={formatCount(accounts)} />
+        <KpiCard label="Active Cases" value={formatCount(activeCases)} />
+        <KpiCard label="Outstanding" value={formatCompactCurrency(outstanding)} />
+        <KpiCard label="Recovered" value={formatCompactCurrency(recovered)} />
+        <KpiCard label="Human Reviews" value={formatCount(reviews)} />
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Panel
+          title="Collection Summary"
+          description={
+            intake && hasFile ? `Based on the file received ${intake.latest_received_at}` : undefined
+          }
+        >
+          {summaryRows.length > 0 ? (
+            <dl className="divide-y divide-border">
+              {summaryRows.map(([label, value]) => (
+                <div key={label} className="flex items-center justify-between gap-4 py-2.5">
+                  <dt className="text-[13px] text-muted-foreground">{label}</dt>
+                  <dd className="tabular text-[13px] font-medium text-foreground">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <p className="text-[13px] text-muted-foreground">Figures could not be loaded.</p>
+          )}
+        </Panel>
+
+        <Panel title="Communication Performance" description="Last 30 days, this client only">
+          {funnel.length > 0 ? (
+            <div className="space-y-2.5">
+              {funnel.map((stage, i) => {
+                const prev = funnel[i - 1]?.value;
+                return (
+                  <div key={stage.label}>
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span className="text-[13px] text-foreground">{stage.label}</span>
+                      <span className="tabular text-[13px] font-medium">
+                        {formatCount(stage.value)}
+                        {prev ? (
+                          <span className="ml-2 text-[11px] text-muted-foreground">
+                            {((stage.value / prev) * 100).toFixed(1)}%
+                          </span>
+                        ) : null}
+                      </span>
+                    </div>
+                    <div className="mt-1 h-1.5 rounded-full bg-secondary">
+                      <div
+                        className="h-full rounded-full bg-primary/70"
+                        style={{ width: `${(stage.value / funnelMax) * 100}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="text-[13px] text-muted-foreground">Figures could not be loaded.</p>
+          )}
+        </Panel>
+
+        <Panel title="Recent Operational Activity" bodyClassName="p-0">
+          <ul className="divide-y divide-border">
+            {!comms || comms.length === 0 ? (
+              <li className="px-4 py-3 text-[13px] text-muted-foreground">
+                {comms ? "No activity recorded yet." : "Activity could not be loaded."}
+              </li>
+            ) : (
+              comms.map((c) => (
+                <li key={c.id} className="flex items-start justify-between gap-3 px-4 py-3">
+                  <Link to={`/payflow/comms/${c.id}`} className="text-[13px] hover:underline">
+                    {`${c.purpose || "Message"} (${c.channel}) to ${c.customer_name || "customer"} · ${c.status}`}
+                  </Link>
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {[c.date_label, c.time_label].filter(Boolean).join(" · ")}
+                  </span>
+                </li>
+              ))
+            )}
+          </ul>
+        </Panel>
+
+        <Panel title="Attention Required">
+          <ul className="space-y-2">
+            {attention.map((item) => (
+              <li
+                key={item.key}
+                className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-[13px]"
+              >
+                {item.to ? (
+                  <Link to={item.to} className="hover:underline">
+                    {item.text}
+                  </Link>
+                ) : (
+                  item.text
+                )}
+              </li>
+            ))}
+            {attention.length === 0 ? (
+              <li className="text-[13px] text-muted-foreground">
+                {lifetime && recent ? "Nothing requires attention." : "Figures could not be loaded."}
+              </li>
+            ) : null}
+          </ul>
+        </Panel>
+      </div>
+    </>
+  );
+}
+
 export function ClientAccountsTab({
   clientId,
   clientName,
@@ -95,16 +392,55 @@ export function ClientAccountsTab({
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const { offset, pageSize, goPrev, goNext } = useOffsetPagination(PAGE_SIZE, clientId);
+  const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [status, setStatus] = useState("All Statuses");
+  const [workflow, setWorkflow] = useState("All Workflows");
+  const [review, setReview] = useState("All Accounts");
+  const [statuses, setStatuses] = useState<string[]>([]);
+  const [workflows, setWorkflows] = useState<string[]>([]);
+  const [scopeId, setScopeId] = useState(clientId);
+  if (scopeId !== clientId) {
+    setScopeId(clientId);
+    setQuery("");
+    setDebouncedQuery("");
+    setStatus("All Statuses");
+    setWorkflow("All Workflows");
+    setReview("All Accounts");
+  }
+  const filterKey = [clientId, debouncedQuery, status, workflow, review].join("|");
+  const { offset, pageSize, goPrev, goNext } = useOffsetPagination(PAGE_SIZE, filterKey);
+  const filtersActive =
+    Boolean(debouncedQuery) ||
+    status !== "All Statuses" ||
+    workflow !== "All Workflows" ||
+    review !== "All Accounts";
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedQuery(query.trim()), 300);
+    return () => window.clearTimeout(t);
+  }, [query]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    listPayflowAccounts({ client_id: clientId, limit: pageSize, offset })
+    setError("");
+    listPayflowAccounts({
+      client_id: clientId,
+      search: debouncedQuery || undefined,
+      status: status !== "All Statuses" ? status : undefined,
+      workflow: workflow !== "All Workflows" ? workflow : undefined,
+      human_review:
+        review === "Human Review Only" ? "Yes" : review === "No Human Review" ? "No" : undefined,
+      limit: pageSize,
+      offset,
+    })
       .then((res) => {
         if (!cancelled) {
           setRows(res.accounts || []);
           setTotal(res.total ?? (res.accounts || []).length);
+          setStatuses(res.statuses || []);
+          setWorkflows(res.workflows || []);
         }
       })
       .catch((err) => {
@@ -120,12 +456,12 @@ export function ClientAccountsTab({
     return () => {
       cancelled = true;
     };
-  }, [clientId, pageSize, offset]);
+  }, [clientId, debouncedQuery, status, workflow, review, pageSize, offset]);
 
   return (
     <Panel
       title="Accounts"
-      description={`Customer accounts under collection for ${clientName}`}
+      description={`Customer accounts belonging to ${clientName}. Each row is a customer being collected from, not a client.`}
       action={
         <Link
           to={`/payflow/cases?client=${encodeURIComponent(clientName)}`}
@@ -135,13 +471,43 @@ export function ClientAccountsTab({
         </Link>
       }
     >
+      <FilterBar className="mb-3">
+        <SearchInput
+          value={query}
+          onChange={setQuery}
+          placeholder="Search customer or reference"
+          className="w-full md:col-span-2 xl:w-60"
+        />
+        <FilterSelect
+          label="Status"
+          value={status}
+          onChange={setStatus}
+          options={["All Statuses", ...statuses]}
+        />
+        <FilterSelect
+          label="Workflow"
+          value={workflow}
+          onChange={setWorkflow}
+          options={["All Workflows", ...workflows]}
+        />
+        <FilterSelect
+          label="Human Review"
+          value={review}
+          onChange={setReview}
+          options={["All Accounts", "Human Review Only", "No Human Review"]}
+        />
+      </FilterBar>
       {error ? <p className="mb-3 text-sm text-destructive">{error}</p> : null}
       {loading ? <p className="text-sm text-muted-foreground">Loading accounts…</p> : null}
       {!loading && !error && total === 0 ? (
-        <EmptyState
-          title="No accounts yet"
-          description="Accounts appear here after the first CRM file sync for this client."
-        />
+        filtersActive ? (
+          <p className="text-sm text-muted-foreground">No accounts match these filters.</p>
+        ) : (
+          <EmptyState
+            title="No accounts yet"
+            description="Accounts appear here after the first account file for this client."
+          />
+        )
       ) : null}
       {!loading && rows.length > 0 ? (
         <>
@@ -170,13 +536,15 @@ export function ClientAccountsTab({
             </MobileRecordCards>
           ) : (
             <DataTable
-              minWidth={900}
+              minWidth={1180}
               head={[
                 "Customer",
                 "Account Reference",
                 "Outstanding",
-                "Collection Status",
-                "Current Workflow",
+                "Status",
+                "Workflow",
+                "Last Action",
+                "Next Action",
                 "Human Review",
               ]}
             >
@@ -200,7 +568,15 @@ export function ClientAccountsTab({
                     </StatusPill>
                   </Td>
                   <Td className="text-muted-foreground">{a.current_workflow || "—"}</Td>
-                  <Td>{a.human_review ? <StatusPill tone="warning">Yes</StatusPill> : "—"}</Td>
+                  <Td className="text-muted-foreground">{accountActionText(a.last_action)}</Td>
+                  <Td className="text-muted-foreground">{accountActionText(a.next_action)}</Td>
+                  <Td>
+                    {a.human_review ? (
+                      <StatusPill tone="danger">Pending</StatusPill>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </Td>
                 </Tr>
               ))}
             </DataTable>
@@ -259,7 +635,9 @@ export function ClientWorkflowsTab({
       title="Workflows"
       description={`Global workflows in use by ${clientName} and ${clientName}-specific workflows`}
       action={
-        <Link to="/payflow/workflows" className="text-[12.5px] font-semibold text-primary hover:underline">
+        <Link
+          to={`/payflow/workflows?client=${encodeURIComponent(clientName)}`}
+          className="text-[12.5px] font-semibold text-primary hover:underline">
           All workflows
         </Link>
       }
@@ -548,7 +926,7 @@ export function ClientCommunicationsTab({
           ) : (
             <DataTable
               minWidth={1100}
-              head={["Customer", "Recipient", "From email", "Account", "Portfolio", "Subject", "Status", "When", ""]}
+              head={["Customer", "Recipient", "From Email", "Account", "Portfolio", "Subject", "Status", "When", ""]}
             >
               {rows.map((c) => (
                 <Tr key={c.id}>
@@ -784,7 +1162,9 @@ export function ClientReviewsTab({
       title="Human Reviews"
       description={`Exceptions from ${clientName} awaiting a supervisor decision`}
       action={
-        <Link to="/payflow/review" className="text-[12.5px] font-semibold text-primary hover:underline">
+        <Link
+          to={`/payflow/review?client=${encodeURIComponent(clientName)}`}
+          className="text-[12.5px] font-semibold text-primary hover:underline">
           Open review queue
         </Link>
       }

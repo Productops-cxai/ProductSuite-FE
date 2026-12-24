@@ -9,6 +9,7 @@ import {
   EmptyState,
   FilterBar,
   FilterSelect,
+  KpiCard,
   PageHeader,
   Panel,
   SearchInput,
@@ -69,7 +70,7 @@ function dateRangeToParams(date: string): { date_from?: string; date_to?: string
 function reasonText(row: PayflowEmailUnsubscribeListItem) {
   if (row.reason_labels?.length) return row.reason_labels.join("; ");
   if (row.reasons?.length) return row.reasons.join(", ");
-  return "—";
+  return "No reason given";
 }
 
 function DetailLine({ label, value }: { label: string; value: string }) {
@@ -124,19 +125,36 @@ function UnsubscribeDetailModal({
           <dl>
             <DetailLine label="Customer" value={row.customer_name || "—"} />
             <DetailLine label="Client" value={row.client_name || "—"} />
-            <DetailLine label="Account" value={row.account_reference || "—"} />
+            <DetailLine label="Account Reference" value={row.account_reference || "—"} />
             <DetailLine label="Email" value={row.email_masked || "—"} />
             <DetailLine
-              label="From email"
-              value={unsubscribeFromEmail(row) || "Not included in this response"}
+              label="Original From Email"
+              value={unsubscribeFromEmail(row) || "—"}
             />
             <DetailLine label="Balance" value={formatUnsubscribeBalance(row.outstanding_balance)} />
-            <DetailLine label="Reasons" value={reasonText(row)} />
+            <DetailLine label="Current Email Eligibility" value="Not eligible: suppressed" />
+            <DetailLine label="Reason" value={reasonText(row)} />
             <DetailLine label="Comments" value={row.comment?.trim() || "—"} />
             <DetailLine label="Source" value={unsubscribeSourceLabel(row.source)} />
             <DetailLine label="Unsubscribed" value={formatUnsubscribeStamp(row.unsubscribed_at)} />
             <DetailLine label="Review" value={row.review_required ? "Review required" : "Not flagged"} />
+            <DetailLine
+              label="Suppression scope"
+              value={`Email reminders from ${row.client_name || "this Client"} only. SMS and other Clients are not affected.`}
+            />
           </dl>
+          <p className="mt-4 text-[12px] text-slate-500">
+            Records are kept for audit. Resubscribing requires the customer's documented consent
+            through an authorized process.
+          </p>
+          {row.communication_id != null ? (
+            <Link
+              to={`/payflow/comms/${row.communication_id}`}
+              className="mt-3 inline-block text-[13px] font-medium text-primary hover:underline"
+            >
+              Open originating communication →
+            </Link>
+          ) : null}
         </>
       ) : null}
     </Modal>
@@ -151,6 +169,25 @@ export function PayFlowEmailUnsubscribesPage({ embedded = false }: { embedded?: 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<PayflowEmailUnsubscribeListItem | null>(null);
+
+  const [counts, setCounts] = useState<{ total?: number; today?: number; month?: number }>({});
+
+  // Whole-list totals: like the cards in the design, they do not follow the filters below.
+  useEffect(() => {
+    let cancelled = false;
+    const count = (date: string) =>
+      listPayflowEmailUnsubscribes({ ...dateRangeToParams(date), limit: 1 })
+        .then((res) => res.total)
+        .catch(() => undefined);
+    void Promise.all([count("All Dates"), count("Today"), count("This Month")]).then(
+      ([all, today, month]) => {
+        if (!cancelled) setCounts({ total: all, today, month });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -226,15 +263,21 @@ export function PayFlowEmailUnsubscribesPage({ embedded = false }: { embedded?: 
         />
       )}
 
+      <div className="mb-4 grid gap-3 sm:grid-cols-3">
+        <KpiCard label="Total Unsubscribers" value={String(counts.total ?? "—")} />
+        <KpiCard label="Unsubscribed Today" value={String(counts.today ?? "—")} tone="primary" />
+        <KpiCard label="Unsubscribed This Month" value={String(counts.month ?? "—")} />
+      </div>
+
       <Panel
         title="Unsubscribers"
-        description="Search by name, account, email, or client. Select a row for the recorded reason, comments, and review flag."
+        description="Customers who unsubscribed from email reminders. Suppression applies to that Client's emails only; records are kept for audit."
       >
         <FilterBar className="mb-3">
           <SearchInput
             value={query}
             onChange={setQuery}
-            placeholder="Name, account, email, or client"
+            placeholder="Customer, email or reference"
             className="w-full md:col-span-2 xl:w-72"
           />
           <FilterSelect
@@ -266,7 +309,7 @@ export function PayFlowEmailUnsubscribesPage({ embedded = false }: { embedded?: 
 
         {!loading && !error && rows.length === 0 ? (
           <EmptyState
-            title="No unsubscribes match these filters"
+            title="No unsubscribers match these filters"
             description="Accounts appear here after email consent is turned off and an unsubscribe event is recorded."
           />
         ) : null}
@@ -303,43 +346,49 @@ export function PayFlowEmailUnsubscribesPage({ embedded = false }: { embedded?: 
               </MobileRecordCards>
             ) : (
               <DataTable
-                minWidth={1280}
+                minWidth={1640}
                 head={[
-                  "Unsubscribed",
-                  "Customer",
-                  "Account",
+                  "Customer Name",
+                  "Email Address",
                   "Client",
-                  "Email",
-                  "From email",
-                  "Balance",
-                  "Reasons",
+                  "Account Reference",
+                  "Original From Email",
+                  "Unsubscribe Reason",
                   "Comment",
                   "Source",
-                  "Review",
+                  "Balance",
+                  "Email Eligibility",
+                  "Event Date",
+                  "Review Status",
+                  "",
                 ]}
               >
                 {rows.map((row) => (
                   <Tr key={row.event_id} onClick={() => setSelected(row)}>
-                    <Td className="whitespace-nowrap">
-                      {formatUnsubscribeStamp(row.unsubscribed_at)}
-                    </Td>
                     <Td className="font-medium text-primary">{row.customer_name || "—"}</Td>
-                    <Td className="tabular">{row.account_reference || "—"}</Td>
-                    <Td>{row.client_name || "—"}</Td>
                     <Td className="text-muted-foreground">{row.email_masked || "—"}</Td>
+                    <Td>{row.client_name || "—"}</Td>
+                    <Td className="tabular">{row.account_reference || "—"}</Td>
                     <Td>{unsubscribeFromEmail(row) || "—"}</Td>
-                    <Td className="tabular">{formatUnsubscribeBalance(row.outstanding_balance)}</Td>
                     <Td className="max-w-[240px] whitespace-normal">{reasonText(row)}</Td>
                     <Td className="max-w-[200px] whitespace-normal text-muted-foreground">
                       {row.comment?.trim() || "—"}
                     </Td>
                     <Td>{unsubscribeSourceLabel(row.source)}</Td>
+                    <Td className="tabular">{formatUnsubscribeBalance(row.outstanding_balance)}</Td>
+                    <Td className="text-[12px]">Suppressed (email)</Td>
+                    <Td className="whitespace-nowrap">
+                      {formatUnsubscribeStamp(row.unsubscribed_at)}
+                    </Td>
                     <Td>
                       {row.review_required ? (
                         <StatusPill tone="warning">Review required</StatusPill>
                       ) : (
                         <StatusPill>Not flagged</StatusPill>
                       )}
+                    </Td>
+                    <Td>
+                      <Btn onClick={() => setSelected(row)}>View Details</Btn>
                     </Td>
                   </Tr>
                 ))}

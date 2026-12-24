@@ -60,6 +60,7 @@ export interface EmailSubjectFilterOptions {
   workflows: EmailSubjectNamedOption[];
   reminder_stages: string[];
   purposes: string[];
+  senders?: string[];
 }
 
 export interface EmailSubjectsResponse {
@@ -132,6 +133,8 @@ export interface EmailSubjectFilters {
   strategy_id?: number;
   reminder_stage?: string;
   purpose?: string;
+  /** From address used on the emails. */
+  sender?: string;
   search?: string;
 }
 

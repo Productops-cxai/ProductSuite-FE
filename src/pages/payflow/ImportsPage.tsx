@@ -74,7 +74,7 @@ export function PayFlowImportsPage() {
       <PageHeader
         breadcrumb={[{ label: back.label, to: back.to }, { label: "Import History" }]}
         title="Import History"
-        description="Every CRM file uploaded to PayFlow, with its reconciliation results."
+        description="Every file uploaded to PayFlow, with its reconciliation results."
       />
       <div className="mb-4">
         <FilterSelect

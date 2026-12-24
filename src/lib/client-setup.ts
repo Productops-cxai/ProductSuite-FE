@@ -232,12 +232,11 @@ export function buildActivationChecks(detail: PayflowClientDetail): SetupCheck[]
   const govCount = (detail.governance_rules || []).length;
   const ds = (detail.data_source_type || "").toLowerCase();
   const conn = (detail.connection_status || "").toLowerCase();
-  const added = (detail.added_through || "").toLowerCase();
   const sourceLabel = operationalSourceFromDetail(detail);
-  // Uploaded clients keep file intake. Add Client must choose and connect CRM or ACE.
-  const fileUploadReady = ds === "file" && added === "file_upload";
-  const sourceSelected = Boolean(sourceLabel) || fileUploadReady;
-  const sourceReady = fileUploadReady || (Boolean(sourceLabel) && conn === "connected");
+  // Daily file needs no connection. A saved CRM source must be connected.
+  const isFile = ds === "file";
+  const sourceSelected = Boolean(sourceLabel);
+  const sourceReady = isFile || (sourceSelected && conn === "connected");
   const brandingOk = stepIsComplete(
     detail.onboarding?.steps?.find((s) => s.key === "branding"),
   );
@@ -261,14 +260,14 @@ export function buildActivationChecks(detail: PayflowClientDetail): SetupCheck[]
     {
       label: "Data source selected",
       done: sourceSelected,
-      detail: sourceLabel || (fileUploadReady ? "File upload" : "Not selected"),
+      detail: sourceLabel || "Not selected",
       required: true,
     },
     {
       label: "Data source connected",
       done: sourceReady,
       detail:
-        fileUploadReady
+        isFile
           ? "Ready for file intake"
           : sourceLabel
             ? detail.connection_status_label || detail.connection_status || "Not Connected"

@@ -76,5 +76,8 @@ export function maskAllowedActions<T extends AllowedActions>(actions: T, role: P
     associate: actions.associate && perms.has("send_customer_responses"),
     view_history: actions.view_history && perms.has("view_conversation_history"),
     view_audit: actions.view_audit && perms.has("view_ai_audit_trail"),
+    ai_draft:
+      actions.ai_draft && perms.has("send_customer_responses") && perms.has("generate_ai_drafts"),
+    correct_intent: actions.correct_intent && perms.has("correct_customer_intent"),
   };
 }

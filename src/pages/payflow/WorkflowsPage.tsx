@@ -144,7 +144,7 @@ export function PayFlowWorkflowsPage() {
     <>
       <PageHeader
         title="Strategies / Workflows"
-        description="PayFlow proposes a strategy from collection data and case context — and a person can create one too. Every strategy is reviewed and approved before it runs."
+        description="PayFlow proposes a strategy from collection data and case context — and a person can create one too, with AI suggesting the steps. Every strategy is reviewed and approved before it runs."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {awaiting > 0 && (
@@ -289,7 +289,7 @@ export function PayFlowWorkflowsPage() {
                   <div className="mt-2 flex items-center justify-between border-t border-border/60 pt-2 text-[11.5px] text-muted-foreground">
                     <span>
                       {s.cases_covered != null
-                        ? `${s.cases_covered.toLocaleString()} cases`
+                        ? `${s.cases_covered.toLocaleString()} cases covered`
                         : s.coverage || "Targeted segment"}
                     </span>
                     <span>{s.last_updated_label ? `Updated ${s.last_updated_label}` : ""}</span>

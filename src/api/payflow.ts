@@ -62,6 +62,7 @@ import type {
   PayflowWorkflowWorkerLogsResponse,
   PayflowSenderHistoryItem,
   PayflowSuggestedSteps,
+  PayflowSourceSystem,
 } from "../types";
 
 export function getPayflowAccessContext() {
@@ -172,6 +173,7 @@ export function listPayflowClients(params?: {
   business_domain?: string;
   ai_mode?: string;
   supervisor_user_id?: string;
+  source?: PayflowSourceSystem;
 }) {
   if (!params || Object.values(params).every((v) => !v)) {
     return cachedAsync("payflow:clients", () =>
@@ -185,6 +187,7 @@ export function listPayflowClients(params?: {
   if (params.business_domain) q.set("business_domain", params.business_domain);
   if (params.ai_mode) q.set("ai_mode", params.ai_mode);
   if (params.supervisor_user_id) q.set("supervisor_user_id", params.supervisor_user_id);
+  if (params.source) q.set("source", params.source);
   const qs = q.toString();
   return apiRequest<PayflowClientsListResponse>(`/payflow/clients${qs ? `?${qs}` : ""}`);
 }
@@ -200,6 +203,7 @@ export async function createPayflowClient(payload: {
   business_domain?: string;
   industry?: string;
   ai_mode?: string;
+  source_system?: PayflowSourceSystem;
 }) {
   const client = await apiRequest<PayflowClientDetail>("/payflow/clients", {
     method: "POST",
@@ -218,8 +222,8 @@ export interface UpdatePayflowClientPayload {
   category?: string;
   ai_mode?: string;
   data_source_type?: string | null;
-  /** crm | ace. Sent together with data_source_type when CRM or ACE is selected. */
-  source_system?: string | null;
+  /** Sent together with data_source_type. */
+  source_system?: PayflowSourceSystem;
   connection_status?: string;
   crm_system_name?: string;
   integration_ref?: string;
@@ -503,27 +507,39 @@ export async function downloadPayflowClientsBulkTemplate() {
   window.URL.revokeObjectURL(url);
 }
 
-export async function validatePayflowClientsBulk(file: File) {
+export async function validatePayflowClientsBulk(
+  file: File,
+  sourceSystem: PayflowSourceSystem = "crm",
+) {
   const formData = new FormData();
   formData.append("file", file);
+  formData.append("source_system", sourceSystem);
   return apiRequestMultipart<PayflowImportPreviewResponse>(
     "/payflow/clients/bulk-validate",
     formData,
   );
 }
 
-export async function startPayflowClientsBulkValidate(file: File) {
+export async function startPayflowClientsBulkValidate(
+  file: File,
+  sourceSystem: PayflowSourceSystem = "crm",
+) {
   const formData = new FormData();
   formData.append("file", file);
+  formData.append("source_system", sourceSystem);
   return apiRequestMultipart<PayflowImportJob>(
     "/payflow/clients/bulk-validate/start",
     formData,
   );
 }
 
-export async function uploadPayflowClientsBulk(file: File) {
+export async function uploadPayflowClientsBulk(
+  file: File,
+  sourceSystem: PayflowSourceSystem = "crm",
+) {
   const formData = new FormData();
   formData.append("file", file);
+  formData.append("source_system", sourceSystem);
   const result = await apiRequestMultipart<PayflowBulkUploadResult>(
     "/payflow/clients/bulk-upload",
     formData,
@@ -532,9 +548,13 @@ export async function uploadPayflowClientsBulk(file: File) {
   return result;
 }
 
-export async function startPayflowClientsBulkUpload(file: File) {
+export async function startPayflowClientsBulkUpload(
+  file: File,
+  sourceSystem: PayflowSourceSystem = "crm",
+) {
   const formData = new FormData();
   formData.append("file", file);
+  formData.append("source_system", sourceSystem);
   const job = await apiRequestMultipart<PayflowImportJob>(
     "/payflow/clients/bulk-upload/start",
     formData,
@@ -690,27 +710,39 @@ export async function downloadPayflowAccountImportTemplate() {
   window.URL.revokeObjectURL(url);
 }
 
-export async function validatePayflowAccountImport(file: File) {
+export async function validatePayflowAccountImport(
+  file: File,
+  sourceSystem: PayflowSourceSystem = "crm",
+) {
   const formData = new FormData();
   formData.append("file", file);
+  formData.append("source_system", sourceSystem);
   return apiRequestMultipart<PayflowImportPreviewResponse>(
     "/payflow/imports/accounts/validate",
     formData,
   );
 }
 
-export async function startPayflowAccountImportValidate(file: File) {
+export async function startPayflowAccountImportValidate(
+  file: File,
+  sourceSystem: PayflowSourceSystem = "crm",
+) {
   const formData = new FormData();
   formData.append("file", file);
+  formData.append("source_system", sourceSystem);
   return apiRequestMultipart<PayflowImportJob>(
     "/payflow/imports/accounts/validate/start",
     formData,
   );
 }
 
-export async function uploadPayflowAccountImport(file: File) {
+export async function uploadPayflowAccountImport(
+  file: File,
+  sourceSystem: PayflowSourceSystem = "crm",
+) {
   const formData = new FormData();
   formData.append("file", file);
+  formData.append("source_system", sourceSystem);
   const result = await apiRequestMultipart<PayflowImportRun>(
     "/payflow/imports/accounts/upload",
     formData,
@@ -719,9 +751,13 @@ export async function uploadPayflowAccountImport(file: File) {
   return result;
 }
 
-export async function startPayflowAccountImportUpload(file: File) {
+export async function startPayflowAccountImportUpload(
+  file: File,
+  sourceSystem: PayflowSourceSystem = "crm",
+) {
   const formData = new FormData();
   formData.append("file", file);
+  formData.append("source_system", sourceSystem);
   const job = await apiRequestMultipart<PayflowImportJob>(
     "/payflow/imports/accounts/upload/start",
     formData,
@@ -730,9 +766,10 @@ export async function startPayflowAccountImportUpload(file: File) {
   return job;
 }
 
-export function listPayflowImports(params?: { type?: string }) {
+export function listPayflowImports(params?: { type?: string; source?: PayflowSourceSystem }) {
   const q = new URLSearchParams();
   if (params?.type) q.set("type", params.type);
+  if (params?.source) q.set("source", params.source);
   const qs = q.toString();
   return apiRequest<PayflowImportListResponse>(`/payflow/imports${qs ? `?${qs}` : ""}`);
 }

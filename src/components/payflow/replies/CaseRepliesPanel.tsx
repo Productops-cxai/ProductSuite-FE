@@ -1,22 +1,59 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { getPayflowAccount } from "../../../api/payflow";
+import { getConversation } from "../../../api/replies";
 import { usePayFlowAccess } from "../../../context/PayFlowAccessContext";
 import { maskAllowedActions } from "../../../lib/role-preview";
 import { Panel, StatusPill } from "../lovable/payflow-ui";
+import { IntentBadge } from "./ReplyIntent";
 import { WorkflowHoldCard } from "./WorkflowHoldCard";
 import { ackMinutesLeft, ackText, ackTone, conversationStatusTone, fmtDateTime } from "./reply-format";
-import type { AccountCustomerReplies, AccountWorkflowHold, ConversationHold, ConversationWorkflow } from "../../../types/replies";
+import type { AccountCustomerReplies, AccountWorkflowHold } from "../../../types/replies";
 
 export function CaseRepliesPanel({
   accountId,
-  replies,
-  workflowHold,
+  replies: initialReplies,
+  workflowHold: initialHold,
 }: {
   accountId: number;
   replies?: AccountCustomerReplies | null;
   workflowHold?: AccountWorkflowHold | null;
 }) {
   const { previewRole } = usePayFlowAccess();
+  const [replies, setReplies] = useState(initialReplies);
+  const [workflowHold, setWorkflowHold] = useState(initialHold);
+  const [accountQuery, setAccountQuery] = useState("");
+
+  useEffect(() => setReplies(initialReplies), [initialReplies]);
+  useEffect(() => setWorkflowHold(initialHold), [initialHold]);
+
+  // The inbox finds all conversations of an account by its reference, which the conversation carries.
+  const conversationId = replies?.conversation_id;
+  useEffect(() => {
+    setAccountQuery("");
+    if (!conversationId) return;
+    let cancelled = false;
+    getConversation(conversationId)
+      .then((res) => {
+        if (!cancelled) setAccountQuery(res.account.account_reference || res.account.case_reference || res.customer_email);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationId]);
+
+  /** What this user may do next (hold, resume) comes from the server. */
+  async function reload() {
+    try {
+      const account = await getPayflowAccount(accountId);
+      setReplies(account.customer_replies);
+      setWorkflowHold(account.workflow_hold);
+    } catch {
+      /* the card keeps what it has */
+    }
+  }
+
   const actions = maskAllowedActions(
     {
       reply: false,
@@ -27,25 +64,43 @@ export function CaseRepliesPanel({
       associate: false,
       view_history: false,
       view_audit: false,
+      ai_draft: false,
+      correct_intent: false,
     },
     previewRole,
   );
-  const [workflow, setWorkflow] = useState<ConversationWorkflow | null>(workflowHold?.workflow ?? null);
-  const [hold, setHold] = useState<ConversationHold | null>(workflowHold?.hold ?? null);
 
-  if (replies == null && !workflowHold) return null;
+  const holdCard = (bare: boolean) =>
+    workflowHold ? (
+      <WorkflowHoldCard
+        bare={bare}
+        accountId={accountId}
+        workflow={workflowHold.workflow}
+        hold={workflowHold.hold}
+        canHold={actions.hold}
+        canResume={actions.resume}
+        onChanged={(next) => {
+          setWorkflowHold({ ...workflowHold, ...next });
+          void reload();
+        }}
+        onReload={() => void reload()}
+      />
+    ) : null;
 
-  const ack = replies?.acknowledgment;
+  // This user may not see customer replies: only the workflow remains.
+  if (replies == null) return holdCard(false);
+
+  const ack = replies.acknowledgment;
   const minutes = ack ? ackMinutesLeft(ack) : null;
 
   return (
     <Panel title="Customer Replies" description="Shared conversations with this customer.">
-      {replies == null ? null : replies.total === 0 ? (
+      {replies.total === 0 ? (
         <p className="text-[13px] text-muted-foreground">No customer replies yet.</p>
       ) : (
         <dl className="divide-y divide-border/60 text-[13px]">
           <Row label="Total Conversations" value={String(replies.total)} />
-          <Row label="Latest Customer Reply" value={replies.latest_reply || "—"} />
+          <Row label="Latest Customer Reply" value={<span className="line-clamp-2">{replies.latest_reply || "—"}</span>} />
           <Row label="Latest Received" value={fmtDateTime(replies.latest_received_at)} />
           <Row
             label="Conversation Status"
@@ -69,40 +124,25 @@ export function CaseRepliesPanel({
               )
             }
           />
-          <Row label="Customer Intent" value={replies.intent || "Not available yet"} />
+          {replies.intent ? <Row label="Customer Intent" value={<IntentBadge intent={replies.intent} />} /> : null}
         </dl>
       )}
-      {replies?.conversation_id ? (
-        <Link
-          to={`/payflow/comms/replies/${replies.conversation_id}`}
-          className="mt-2 inline-block text-[13px] font-semibold text-primary hover:underline"
-        >
-          View Conversation →
-        </Link>
-      ) : replies && replies.total > 0 ? (
-        <Link
-          to={`/payflow/comms?tab=replies`}
-          className="mt-2 inline-block text-[13px] font-semibold text-primary hover:underline"
-        >
-          Open Customer Replies →
-        </Link>
-      ) : null}
-      {workflowHold ? (
-        <div className="mt-3 border-t border-border pt-3">
-          <WorkflowHoldCard
-            bare
-            accountId={accountId}
-            workflow={workflow}
-            hold={hold}
-            canHold={actions.hold}
-            canResume={actions.resume}
-            onChanged={(next) => {
-              setWorkflow(next.workflow);
-              setHold(next.hold);
-            }}
-          />
+      {replies.conversation_id ? (
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[13px] font-semibold">
+          <Link to={`/payflow/comms/replies/${replies.conversation_id}`} className="text-primary hover:underline">
+            View Conversation →
+          </Link>
+          {accountQuery ? (
+            <Link
+              to={`/payflow/comms?tab=replies&q=${encodeURIComponent(accountQuery)}`}
+              className="text-primary hover:underline"
+            >
+              View all conversations ({replies.total}) →
+            </Link>
+          ) : null}
         </div>
       ) : null}
+      {workflowHold ? <div className="mt-3 border-t border-border pt-3">{holdCard(true)}</div> : null}
     </Panel>
   );
 }

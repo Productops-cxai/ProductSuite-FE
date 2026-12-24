@@ -152,6 +152,7 @@ const EVENT_LABELS: Record<string, string> = {
   email_resubscribed: "Resubscribed to email",
   unsubscribe_link_clicked: "Unsubscribe link clicked",
   unsubscribe_link_opened: "Unsubscribe link clicked",
+  email_unsubscribe_link_clicked: "Unsubscribe link clicked",
   email_from_failover: "Email sender changed",
   sms_failed: "SMS failed",
   sms_opted_out: "Opted out of SMS",
@@ -175,10 +176,12 @@ export function eventLabel(event: PayflowAdaptiveEvent): { text: string; muted: 
   if (type === "email_opened" && detail.machine_open === true) {
     return { text: "Opened (mail app)", muted: true };
   }
-  const clickedUrl = typeof detail.url === "string" ? detail.url : "";
+  const clickedUrl = typeof detail.url === "string" ? detail.url.toLowerCase() : "";
   if (
     (type === "payment_link_clicked" || type === "email_clicked") &&
-    clickedUrl.toLowerCase().includes("/email-preferences/")
+    (detail.link_kind === "unsubscribe" ||
+      clickedUrl.includes("/email-preferences") ||
+      clickedUrl.includes("/unsubscribe"))
   ) {
     return { text: "Unsubscribe link clicked", muted: false };
   }
@@ -190,6 +193,29 @@ export function eventLabel(event: PayflowAdaptiveEvent): { text: string; muted: 
     text = `${text} · ${detail.active_email}`;
   }
   return { text, muted: false };
+}
+
+/**
+ * An account's Last / Next Action as people read it. The workflow engine writes some of
+ * them with a step id or an ISO time ("Next: step_3", "Scheduled 2026-…+00:00 → step_3").
+ */
+export function accountActionText(value?: string | null): string {
+  const text = (value || "").trim();
+  if (!text) return "—";
+  const scheduled = /^Scheduled (\S+) → /.exec(text);
+  if (scheduled) {
+    const at = new Date(scheduled[1]);
+    if (Number.isNaN(at.getTime())) return "Next step scheduled";
+    return `Next step ${at.toLocaleString("en-GB", {
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    })}`;
+  }
+  if (/^Next: \S+$/.test(text)) return "Next workflow step";
+  if (/^Execute step \S+$/.test(text)) return "Start workflow";
+  return text;
 }
 
 export function channelPreferenceLabel(channel?: string | null): string {

@@ -2,6 +2,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Btn,
+  ChoiceCard,
   DataTable,
   KpiCard,
   Panel,
@@ -38,6 +39,7 @@ import type {
   PayflowImportJob,
   PayflowImportPreviewResponse,
   PayflowImportRun,
+  PayflowSourceSystem,
 } from "../../types";
 import {
   acceptedTypes,
@@ -495,8 +497,8 @@ export function ImportResult({
       ? "Import Failed"
       : run.kind === "account"
         ? run.status === "Completed"
-          ? "Daily Import Completed"
-          : "Daily Import Completed with Errors"
+          ? "Import Completed"
+          : "Import Completed with Errors"
         : run.status === "Completed"
           ? "Import Completed"
           : "Import Completed with Errors";
@@ -572,7 +574,7 @@ function ClientPreviewTable({ records }: { records: ImportRecord[] }) {
       r.isSub === true ||
       (r.isSub !== false && Boolean(r.subClientId) && r.subClientId !== "—");
     // Group by client code (unique), never by display name — same name + different codes
-    // must stay separate rows (e.g. multiple "PayPal Inc." masters).
+    // must stay separate rows (e.g. several masters named "CLIENT X").
     const key = (r.clientId || "").trim() || r.id;
     const g = (acc[key] ??= {
       key,
@@ -812,7 +814,7 @@ const formatInfo: Record<ImportKind, { required: string[]; note: string }> = {
       "or Client Number / client_number (resolves via client_code first, then CRM number)",
       "sub_client_code (optional) — blank = parent-level account",
     ],
-    note: "Daily CRM account file (CSV or XLSX), including Debtor Summary dumps. Accounts link to Clients by client_code (e.g. PAYP3P). Canaccede 'Client Number' usually holds that same code — not the formal CRM client_number (e.g. 2022-0001-001). outstanding_balance is the live balance shown everywhere as Outstanding Balance. principle_amount maps to Original Balance. Address columns (dn_debtorcaseaddress_*) map to Contact. Account email/phone are debtor channels for Email/SMS — not the client's ops contact_email. Clients must already exist in PayFlow; sub-clients/portfolios are optional. Defaults: country CA, currency CAD, product P4 when missing.",
+    note: "Uses the agreed account layout (CSV or XLSX). Existing accounts are refreshed; new accounts are created. Accounts link to Clients by client_code (e.g. CLIENT-001). A 'Client Number' column may hold that same code or the formal client number. outstanding_balance is the live balance shown everywhere as Outstanding Balance. principle_amount maps to Original Balance. Address columns (dn_debtorcaseaddress_*) map to Contact. Account email/phone are debtor channels for Email/SMS — not the client's ops contact_email. Clients must already exist in PayFlow; sub-clients/portfolios are optional. Defaults: country CA, currency CAD, product P4 when missing.",
   },
 };
 
@@ -1026,6 +1028,7 @@ export function ImportFlow({ kind }: { kind: ImportKind }) {
   const { user } = useAuth();
   const { hasPermission } = usePayFlowAccess();
   const [stage, setStage] = useState<Stage>("upload");
+  const [sourceSystem, setSourceSystem] = useState<PayflowSourceSystem>("crm");
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [run, setRun] = useState<ImportRun | null>(null);
@@ -1095,7 +1098,9 @@ export function ImportFlow({ kind }: { kind: ImportKind }) {
     setStage("validating");
     try {
       const job = await runImportJob(() =>
-        isClient ? startPayflowClientsBulkValidate(file) : startPayflowAccountImportValidate(file),
+        isClient
+          ? startPayflowClientsBulkValidate(file, sourceSystem)
+          : startPayflowAccountImportValidate(file, sourceSystem),
       );
       if (job.status === "failed") {
         throw new Error(job.error_message || "Validation failed");
@@ -1175,7 +1180,9 @@ export function ImportFlow({ kind }: { kind: ImportKind }) {
     try {
       const job = await runImportJob(
         () =>
-          isClient ? startPayflowClientsBulkUpload(file) : startPayflowAccountImportUpload(file),
+          isClient
+            ? startPayflowClientsBulkUpload(file, sourceSystem)
+            : startPayflowAccountImportUpload(file, sourceSystem),
         { remember: file.name },
       );
       if (isClient && job.status !== "failed") {
@@ -1274,10 +1281,31 @@ export function ImportFlow({ kind }: { kind: ImportKind }) {
 
       {stage === "upload" && (
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <Panel
+            title="File source"
+            description={`Which system did this ${isClient ? "client" : "account"} file come from?`}
+            className="lg:col-span-2"
+          >
+            <div className="grid gap-3 sm:grid-cols-2">
+              <ChoiceCard
+                title="CRM"
+                description="The file is read with the global CRM → PayFlow mapping."
+                selected={sourceSystem === "crm"}
+                onSelect={() => setSourceSystem("crm")}
+              />
+              <ChoiceCard
+                title="ACE"
+                description="Each ACE client's file layout is different, so it gets its own column mapping in the next phase."
+                selected={sourceSystem === "ace"}
+                badge="Coming soon"
+                disabled
+              />
+            </div>
+          </Panel>
           {!isClient ? (
             <div className="space-y-5">
               <PreviousImportPanel />
-              <Panel title="Current Upload">
+              <Panel title="Current Upload" description="Account file">
                 <FileDropzone
                   file={file}
                   onFile={onFile}
@@ -1321,7 +1349,7 @@ export function ImportFlow({ kind }: { kind: ImportKind }) {
           <div className="flex flex-wrap gap-2 lg:col-span-2">
             {submitError ? <p className="w-full text-[12.5px] font-medium text-destructive">{submitError}</p> : null}
             <Btn variant="primary" disabled={!file} onClick={() => void validateFile()}>
-              Continue / Validate File
+              {isClient ? "Continue / Validate File" : "Validate File"}
             </Btn>
             <Btn variant="ghost" onClick={() => navigate(backTo)}>
               Cancel
@@ -1427,7 +1455,7 @@ export function ImportFlow({ kind }: { kind: ImportKind }) {
           ) : null}
           <div className="flex flex-wrap gap-2">
             <Btn variant="primary" disabled={!canProcess} onClick={() => void processFile()}>
-              {isClient ? "Process Import" : "Process Daily File"}
+              {isClient ? "Process Import" : "Process File"}
             </Btn>
             <Btn onClick={reset}>Go Back</Btn>
             <Btn variant="ghost" onClick={() => navigate(backTo)}>
@@ -1439,7 +1467,7 @@ export function ImportFlow({ kind }: { kind: ImportKind }) {
 
       {stage === "processing" && (
         <ProgressPanel
-          title={isClient ? "Processing Client Import" : "Processing Daily CRM Data"}
+          title={isClient ? "Processing Client Import" : "Processing File"}
           done={progressDone}
           total={progressTotal}
           unit={progressUnit}

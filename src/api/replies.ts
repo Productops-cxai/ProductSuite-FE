@@ -1,6 +1,8 @@
 import { ApiError, apiRequest, apiRequestBlob, apiRequestMultipart } from "./client";
 import type {
   ActivityItem,
+  AiDraft,
+  AiDraftRequest,
   CandidateAccount,
   ComposeOptions,
   ConversationDetail,
@@ -124,7 +126,12 @@ export function getDraft(id: number) {
 
 export function saveDraft(
   id: number,
-  body: { sender_identity_id?: number | null; subject?: string; body?: string },
+  body: {
+    sender_identity_id?: number | null;
+    subject?: string;
+    body?: string;
+    ai_draft_id?: number | null;
+  },
 ) {
   return apiRequest<DraftResponse>(`/payflow/conversations/${id}/draft`, {
     method: "POST",
@@ -136,6 +143,28 @@ export function discardDraft(id: number) {
   return apiRequest<DraftResponse>(`/payflow/conversations/${id}/draft/delete`, {
     method: "POST",
   });
+}
+
+/** The AI normally answers in 2 to 5 seconds, sometimes 15. */
+const AI_DRAFT_TIMEOUT_MS = 45_000;
+
+/** A new AI draft for the latest customer email. Nothing is saved or sent by this call. */
+export async function requestAiDraft(id: number, body: AiDraftRequest = {}) {
+  let timer: number | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(
+      () => reject(new Error("The AI draft took too long.")),
+      AI_DRAFT_TIMEOUT_MS,
+    );
+  });
+  try {
+    return await Promise.race([
+      apiRequest<AiDraft>(`/payflow/conversations/${id}/ai-draft`, { method: "POST", body }),
+      timeout,
+    ]);
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 export function uploadReplyAttachment(id: number, file: File) {
@@ -168,6 +197,8 @@ export function sendReply(
     include_payment_link: boolean;
     expected_version: number;
     idempotency_key: string;
+    ai_draft_id?: number;
+    intent?: string;
   },
 ) {
   return apiRequest<ReplyResult>(`/payflow/conversations/${id}/reply`, {
@@ -238,6 +269,24 @@ export function getClientReplyDomainHistory(clientId: number) {
   return apiRequest<{ items: ReplyDomainHistoryItem[] }>(
     `/payflow/clients/${clientId}/reply-domain/history`,
   );
+}
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, "") || "/api";
+
+/** The file and the name the API gave it. */
+export async function exportReplyAiEvaluation(query: {
+  format: "csv" | "json";
+  client_id?: number;
+  date_from?: string;
+  date_to?: string;
+}): Promise<{ blob: Blob; fileName: string }> {
+  const path = `/payflow/reports/reply-ai/export${qs(query)}`;
+  const fallback = `reply-ai-eval.${query.format}`;
+  const res = await fetch(`${API_BASE}${path}`, { credentials: "include" });
+  // The shared client returns no headers, but it refreshes the session and reads errors.
+  if (!res.ok) return { blob: await apiRequestBlob(path), fileName: fallback };
+  const name = /filename="?([^";]+)"?/i.exec(res.headers.get("Content-Disposition") || "")?.[1];
+  return { blob: await res.blob(), fileName: name || fallback };
 }
 
 export function getPortfolioAccess(userId: string) {

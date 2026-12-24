@@ -29,13 +29,13 @@ import {
   type SenderGate,
 } from "../../lib/sender-attribution";
 import type {
-  PayflowCommunication,
+  PayflowAccountSenderOverride,
   PayflowDnsRecord,
   PayflowSenderHistoryItem,
   PayflowSenderIdentity,
 } from "../../types";
 import { Modal } from "../ui/Modal";
-import { Btn, Field, StatusPill, TextInput } from "./lovable/payflow-ui";
+import { Btn, Field, Panel, StatusPill, TextInput } from "./lovable/payflow-ui";
 
 type Notice = { tone: "success" | "danger" | "warning" | "info"; text: string };
 
@@ -97,6 +97,7 @@ export function EmailSenderConfig({
   onGateChange,
   onRefreshClient,
   requireVerifiedPrimary = true,
+  ensureClient,
 }: {
   clientId?: number | null;
   emailEnabled: boolean;
@@ -105,6 +106,8 @@ export function EmailSenderConfig({
   onRefreshClient?: () => void;
   /** First Party activation requires a verified Primary. Third Party can still send from the operator account. */
   requireVerifiedPrimary?: boolean;
+  /** Add Client: saves the client as a Draft when SendGrid is connected before the first save. */
+  ensureClient?: () => Promise<number>;
 }) {
   const { hasPermission } = usePayFlowAccess();
   const canEdit = hasPermission("edit_client");
@@ -125,8 +128,11 @@ export function EmailSenderConfig({
   const [editing, setEditing] = useState<PayflowSenderIdentity | "new" | null>(null);
   const [dnsFor, setDnsFor] = useState<PayflowSenderIdentity | null>(null);
 
+  // A load that started before the credentials were saved must not overwrite the new status.
+  const loadSeq = useRef(0);
   const reload = useCallback(async () => {
     if (clientId == null) return;
+    const seq = ++loadSeq.current;
     setLoading(true);
     setLoadError("");
     try {
@@ -134,9 +140,11 @@ export function EmailSenderConfig({
         getClientEmailProvider(clientId),
         listClientSenderIdentities(clientId),
       ]);
+      if (seq !== loadSeq.current) return;
       setProvider(status);
       setIdentities(sortIdentities(list.items || []));
     } catch (err) {
+      if (seq !== loadSeq.current) return;
       setLoadError(errorText(err, "Could not load SendGrid setup for this client."));
     } finally {
       setLoading(false);
@@ -185,7 +193,7 @@ export function EmailSenderConfig({
         : "neutral";
 
   async function connect() {
-    if (clientId == null || !canEdit) return;
+    if ((clientId == null && !ensureClient) || !canEdit) return;
     const key = apiKey.trim();
     const hook = hookKey.trim();
     if (!rotating && key.length < 10) {
@@ -206,7 +214,10 @@ export function EmailSenderConfig({
       const body: { api_key?: string; webhook_verification_key?: string } = {};
       if (key) body.api_key = key;
       if (hook) body.webhook_verification_key = hook;
-      const status = await upsertClientEmailProvider(clientId, body);
+      const id = clientId ?? (await ensureClient!());
+      const status = await upsertClientEmailProvider(id, body);
+      loadSeq.current += 1;
+      setLoadError("");
       setProvider(status);
       setApiKey("");
       setHookKey("");
@@ -392,7 +403,7 @@ export function EmailSenderConfig({
     }
   }
 
-  if (clientId == null) {
+  if (clientId == null && !ensureClient) {
     return (
       <div id="email-senders" className="rounded-lg border border-border bg-card p-4 text-[12px] text-muted-foreground">
         Save the client first. SendGrid and From addresses are stored on the client record.
@@ -485,6 +496,7 @@ export function EmailSenderConfig({
               Under <b>Settings → Mail Settings → Event Webhook</b>, paste the Event Webhook URL
               above, enable Signed Event Webhook, and copy its verification key here. Keys are sent
               once to the server and encrypted. This screen never shows them again.
+              {clientId == null ? " Connecting saves this client as a Draft." : ""}
             </p>
             <div className="flex flex-wrap gap-2">
               <Btn variant="primary" onClick={() => void connect()} disabled={busy === "connect"}>
@@ -540,16 +552,9 @@ export function EmailSenderConfig({
             </p>
           </div>
           {canEdit ? (
-            <button
-              type="button"
-              className="inline-flex h-9 items-center rounded-md bg-primary/10 px-3.5 text-[13px] font-semibold text-primary transition-colors hover:bg-primary/15"
-              onClick={() => {
-                if (!configured) return;
-                setEditing("new");
-              }}
-            >
+            <Btn variant="primary" disabled={!configured} onClick={() => setEditing("new")}>
               Add Sender Email
-            </button>
+            </Btn>
           ) : null}
         </div>
         <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
@@ -703,7 +708,7 @@ export function EmailSenderConfig({
         <SenderHistory clientId={clientId} changed={[provider, identities]} />
       ) : null}
 
-      {editing ? (
+      {editing && clientId != null ? (
         <SenderDialog
           clientId={clientId}
           identities={sorted}
@@ -1083,21 +1088,32 @@ function DnsRow({ row }: { row: PayflowDnsRecord }) {
   );
 }
 
+/**
+ * Case detail: who the next email to this customer comes from. The current sender is what
+ * GET /accounts/{id}/sender-override says; it is never worked out from past messages.
+ */
 export function CaseEmailSenderPanel({
   clientId,
-  comms,
+  override,
+  overrideFailed,
   emailConsent,
+  emailEligibility,
 }: {
   clientId: number;
-  comms: PayflowCommunication[];
+  /** null while loading, or when the override could not be read (see overrideFailed). */
+  override: PayflowAccountSenderOverride | null;
+  overrideFailed: boolean;
   emailConsent?: boolean | null;
+  emailEligibility?: string | null;
 }) {
-  const [identities, setIdentities] = useState<PayflowSenderIdentity[]>([]);
+  const [identities, setIdentities] = useState<PayflowSenderIdentity[] | null>(null);
   const [thirdParty, setThirdParty] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
     let cancelled = false;
+    setIdentities(null);
+    setError("");
     getPayflowClient(clientId)
       .then((client) => {
         if (cancelled) return;
@@ -1119,47 +1135,86 @@ export function CaseEmailSenderPanel({
     };
   }, [clientId]);
 
-  const primary = identities.find((row) => row.is_primary) || null;
-  const sendablePrimary = identities.find(
-    (row) => row.is_primary && row.is_enabled && row.verification_status === "verified",
+  const sendable = (identities || []).filter(
+    (row) => row.is_enabled && row.verification_status === "verified",
   );
-  const failover = comms
-    .map((comm) => comm.restriction_reason || "")
-    .find((reason) => /from failover/i.test(reason));
+  const primary = (identities || []).find((row) => row.is_primary) || null;
+  const primaryReady = sendable.some((row) => row.is_primary);
 
-  const rows: [string, string][] = thirdParty && !sendablePrimary
-    ? [
-        ["Sending path", "PayFlow operator From"],
-        ["Client SendGrid", "Not connected — operator address is used until a verified Primary exists"],
-        ["Email consent", emailConsent == null ? "—" : emailConsent ? "Allowed" : "Stopped"],
-      ]
-    : [
-        ["Client Primary sender", primary?.email || "Not set"],
-        ["Primary verification", primary ? verificationLabel(primary.verification_status) : "—"],
-        [
-          "Account failover noted on a communication",
-          failover || "None in the communications loaded for this case",
-        ],
-        ["Email consent", emailConsent == null ? "—" : emailConsent ? "Allowed" : "Stopped"],
-      ];
+  let current = "—";
+  let type = "—";
+  let reason = "—";
+  if (override?.active) {
+    current = override.current_email || "—";
+    type = "Account-Level Override";
+    reason = override.reason_label || override.reason || "—";
+  } else if (overrideFailed) {
+    current = "Could not be loaded";
+  } else if (override && identities) {
+    if (primary && primaryReady) {
+      current = primary.email;
+      type = "Primary";
+      reason = "Verified Primary sender of this client";
+    } else if (thirdParty) {
+      current = "PayFlow operator address";
+      reason = "Used until this client has a verified Primary sender";
+    } else if (sendable.length > 0) {
+      current = "Chosen when the email is sent";
+      reason = "The Primary sender is not available, so the next eligible sender is used";
+    } else {
+      current = "No eligible sender";
+      reason = "No verified, enabled sender on this client";
+    }
+  }
+
+  const consent =
+    emailConsent === false
+      ? "Suppressed: no email consent"
+      : emailEligibility || (emailConsent ? "Eligible: no opt-out on record" : "—");
+
+  const rows: [string, string][] = [
+    [
+      "Client Primary Sender",
+      identities ? primary?.email || "Not set" : error ? "Could not be loaded" : "Loading…",
+    ],
+    ["Current / Resolved Sender", current],
+    ["Selection Type", type],
+    ["Selection Reason", reason],
+    ["Email Consent / Eligibility", consent],
+  ];
+  if (override?.effective_at) rows.push(["Last Updated", formatStamp(override.effective_at)]);
 
   return (
-    <div className="rounded-lg border border-border bg-card p-4">
-      <p className="text-[13px] font-semibold text-foreground">Email sender information</p>
-      <p className="mt-1 text-[11px] text-muted-foreground">
-        Read only. The server picks the From address when the email is sent. This panel does not
-        change the client's Primary sender.
-      </p>
-      {error ? <p className="mt-2 text-[12px] text-destructive">{error}</p> : null}
-      <dl className="mt-3 space-y-2 text-[12px]">
+    <Panel
+      title="Email Sender Information"
+      description="Read-only. Sender changes here never alter the client's Primary sender or other customers."
+    >
+      {error ? <p className="mb-2 text-[12px] text-destructive">{error}</p> : null}
+      <dl className="space-y-2 text-[12px]">
         {rows.map(([label, value]) => (
-          <div key={label} className="grid grid-cols-[180px_minmax(0,1fr)] gap-3">
+          <div key={label} className="grid grid-cols-[150px_minmax(0,1fr)] gap-3">
             <dt className="text-muted-foreground">{label}</dt>
             <dd className="font-medium break-words text-foreground">{value}</dd>
           </div>
         ))}
       </dl>
-    </div>
+      {override?.active ? (
+        <div className="mt-3 rounded-md border border-border bg-surface p-3 text-[12px]">
+          <p className="mb-1.5 font-semibold">Account-level sender override</p>
+          <p className="break-words">
+            <span className="text-muted-foreground">Previous:</span> {override.previous_email || "—"}
+          </p>
+          <p className="break-words">
+            <span className="text-muted-foreground">Current:</span> {override.current_email || "—"}
+          </p>
+          <p>
+            <span className="text-muted-foreground">Effective:</span>{" "}
+            {override.effective_at ? formatStamp(override.effective_at) : "—"} ·{" "}
+            <StatusPill tone="info">Active</StatusPill>
+          </p>
+        </div>
+      ) : null}
+    </Panel>
   );
 }
 

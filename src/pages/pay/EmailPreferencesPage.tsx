@@ -2,7 +2,6 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useParams } from "react-router-dom";
 import { ApiError } from "../../api/client";
 import {
-  resubscribeEmailPreference,
   resolveEmailPreference,
   unsubscribeEmailPreference,
   type PayflowEmailPreferencePublic,
@@ -61,6 +60,8 @@ export function EmailPreferencesPage() {
   const [pref, setPref] = useState<PayflowEmailPreferencePublic | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  /** True once the visitor has just unsubscribed here, false when they already were. */
+  const [justDone, setJustDone] = useState(false);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState("");
   const [comment, setComment] = useState("");
@@ -73,6 +74,7 @@ export function EmailPreferencesPage() {
     }
     let cancelled = false;
     setLoading(true);
+    setJustDone(false);
     setError("");
     setSelected("");
     setComment("");
@@ -106,26 +108,11 @@ export function EmailPreferencesPage() {
         ...(note ? { comment: note } : {}),
       });
       setPref({ ...res, subscribed: false });
+      setJustDone(true);
       setSelected("");
       setComment("");
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Unsubscribe failed");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleResubscribe() {
-    if (!token || busy) return;
-    setBusy(true);
-    setError("");
-    try {
-      const res = await resubscribeEmailPreference(token);
-      setPref(res);
-      setSelected("");
-      setComment("");
-    } catch (err) {
-      setError(err instanceof ApiError ? err.detail : "Resubscribe failed");
     } finally {
       setBusy(false);
     }
@@ -164,22 +151,15 @@ export function EmailPreferencesPage() {
         <div className="w-full max-w-[440px] rounded-2xl border border-slate-200/90 bg-white px-6 py-6 shadow-[0_16px_40px_-28px_rgba(15,23,42,0.45)]">
           <SuccessCheckIcon />
           <h1 className="mt-4 text-[18px] font-semibold leading-snug tracking-tight text-slate-900">
-            You've been unsubscribed from email reminders
-            {brand ? ` from ${brand}` : ""}.
+            {justDone
+              ? `You've been unsubscribed from email reminders${brand ? ` from ${brand}` : ""}.`
+              : "You're already unsubscribed"}
           </h1>
           <p className="mt-3 text-[14px] leading-relaxed text-slate-500">
-            It may take a short time for this to take effect. You may still receive messages
-            required by law, and other ways of contact are not affected.
+            {justDone
+              ? "It may take a short time for this to take effect. You may still receive messages required by law, and other ways of contact are not affected."
+              : `${pref?.email_masked || "This address"} no longer receives email reminders${brand ? ` from ${brand}` : ""}.`}
           </p>
-          {error ? <p className="mt-3 text-[13px] font-medium text-red-600">{error}</p> : null}
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleResubscribe()}
-            className="mt-5 w-full rounded-lg border border-slate-200 bg-white px-4 py-3 text-[15px] font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-60"
-          >
-            {busy ? "Working…" : "Resubscribe"}
-          </button>
         </div>
       </div>
     );
@@ -204,7 +184,8 @@ export function EmailPreferencesPage() {
       {showChecklist ? (
         <fieldset disabled={busy} className="mt-5">
           <legend className="text-[14px] font-semibold text-slate-900">
-            Reason <span className="font-normal text-slate-500">(optional)</span>
+            Why would you like to unsubscribe?{" "}
+            <span className="font-normal text-slate-500">(optional)</span>
           </legend>
           <div className="mt-2.5 space-y-2">
             {reasonOptions.map((option) => (
@@ -234,6 +215,7 @@ export function EmailPreferencesPage() {
               value={comment}
               onChange={(event) => setComment(event.target.value)}
               rows={3}
+              maxLength={500}
               disabled={busy}
               className="w-full resize-y rounded-lg border border-slate-200 px-3 py-2.5 text-[14px] text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:opacity-60"
             />

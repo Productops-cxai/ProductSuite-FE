@@ -12,7 +12,14 @@ import {
   rejectComplianceRule,
   submitComplianceRule,
 } from "../../api/compliance";
-import { complianceStatusTone } from "../../components/payflow/ComplianceRuleForm";
+import {
+  CompareVersions,
+  ComplianceNotice,
+  complianceStatusTone,
+  useComplianceCatalog,
+  useComplianceClients,
+} from "../../components/payflow/compliance/compliance-common";
+import { RuleAiExplanation } from "../../components/payflow/compliance/RuleAiExplanation";
 import {
   Btn,
   DataTable,
@@ -25,7 +32,9 @@ import {
 } from "../../components/payflow/lovable/payflow-ui";
 import { Modal } from "../../components/ui/Modal";
 import { usePayFlowAccess } from "../../context/PayFlowAccessContext";
-import type { ComplianceApiRule, ComplianceRuleHistory } from "../../types";
+import { describeSettings } from "../../lib/compliance-rule";
+import type { ComplianceApiRule } from "../../types";
+import type { ComplianceHistory } from "../../types/compliance";
 
 function formatWhen(value: string | null) {
   if (!value) return "—";
@@ -34,30 +43,38 @@ function formatWhen(value: string | null) {
   return date.toLocaleString();
 }
 
-function valueText(value: unknown) {
-  if (value == null) return "—";
-  return JSON.stringify(value, null, 2);
+/** Rule audit entries hold the whole rule, including its version at that moment. */
+function versionOf(record: unknown) {
+  const version = (record as { version?: unknown } | null)?.version;
+  return typeof version === "number" ? String(version) : "—";
 }
 
-function historyRows(history: ComplianceRuleHistory) {
+function historyRows(history: ComplianceHistory) {
   if (history.audit?.length) {
     return history.audit.map((entry) => ({
       id: entry.id,
       action: entry.event,
+      client: entry.client_name || "",
       by: entry.by || "—",
       at: entry.at,
-      version: "—",
+      version: versionOf(entry.after),
+      reason: entry.reason || "—",
+      approval: entry.approval || "—",
       before: entry.before,
       after: entry.after,
     }));
   }
-  const versions = [...(history.versions || [])].sort((a, b) => b.version - a.version);
+  // Newest first. A status change keeps the version number, so order by id.
+  const versions = [...(history.versions || [])].sort((a, b) => b.id - a.id);
   return versions.map((entry, index) => ({
     id: entry.id,
     action: entry.event,
+    client: "",
     by: entry.changed_by || "—",
     at: entry.created_at,
     version: String(entry.version),
+    reason: entry.change_reason || "—",
+    approval: "—",
     before: versions[index + 1]?.snapshot ?? null,
     after: entry.snapshot,
   }));
@@ -68,6 +85,8 @@ export function PayFlowComplianceRuleDetailPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { hasPermission, isOperationsAdmin } = usePayFlowAccess();
+  const { catalog } = useComplianceCatalog();
+  const { clients } = useComplianceClients();
   const [searchParams, setSearchParams] = useSearchParams();
   const savedStatus = (location.state as { savedStatus?: string } | null)?.savedStatus;
   const [rule, setRule] = useState<ComplianceApiRule | null>(null);
@@ -176,7 +195,14 @@ export function PayFlowComplianceRuleDetailPage() {
     })
     .filter(Boolean)
     .join(` ${rule.logic || "AND"} `);
-  const configEntries = Object.entries(rule.settings || {});
+  const settings = describeSettings(
+    rule,
+    catalog?.rule_types?.find((item) => item.code === rule.rule_type),
+  );
+  const clientName =
+    rule.client_id == null
+      ? "Global"
+      : clients?.find((item) => item.id === rule.client_id)?.name || `Client ${rule.client_id}`;
 
   return (
     <>
@@ -206,6 +232,12 @@ export function PayFlowComplianceRuleDetailPage() {
           </>
         }
       />
+      <ComplianceNotice />
+      {rule.rejection_reason ? (
+        <p className="mb-4 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-[13px] text-destructive">
+          <b>Rejected.</b> {rule.rejection_reason}
+        </p>
+      ) : null}
       {rule.status === "Active" ? (
         <p className="mb-4 rounded-md border border-warning/40 bg-warning/10 px-4 py-3 text-[13px]">
           This rule is active. Changes can affect associated clients and future collection activity.
@@ -232,113 +264,121 @@ export function PayFlowComplianceRuleDetailPage() {
       />
 
       {tab === "Details" ? (
-        <div className="space-y-5">
-          <div className="flex flex-wrap gap-2">
-            {canSubmit ? (
-              <Btn disabled={busy} onClick={() => setConfirm("submit")}>
-                Submit for Review
-              </Btn>
-            ) : null}
-            {canReview ? (
-              <>
-                <Btn variant="primary" disabled={busy} onClick={() => setConfirm("approve")}>
-                  Approve
+        <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
+          <div className="min-w-0 space-y-5">
+            <div className="flex flex-wrap gap-2">
+              {canSubmit ? (
+                <Btn disabled={busy} onClick={() => setConfirm("submit")}>
+                  Submit for Review
                 </Btn>
-                <Btn disabled={busy} onClick={() => setConfirm("approve-hold")}>
-                  Approve without activating
+              ) : null}
+              {canReview ? (
+                <>
+                  <Btn variant="primary" disabled={busy} onClick={() => setConfirm("approve")}>
+                    Approve
+                  </Btn>
+                  <Btn disabled={busy} onClick={() => setConfirm("approve-hold")}>
+                    Approve without activating
+                  </Btn>
+                  <Btn disabled={busy} onClick={() => setRejectOpen(true)}>
+                    Reject
+                  </Btn>
+                </>
+              ) : null}
+              {canActivate ? (
+                <Btn disabled={busy} onClick={() => setConfirm("activate")}>
+                  Activate
                 </Btn>
-                <Btn disabled={busy} onClick={() => setRejectOpen(true)}>
-                  Reject
+              ) : null}
+              {canDeactivate ? (
+                <Btn variant="danger" disabled={busy} onClick={() => setConfirm("deactivate")}>
+                  Deactivate
                 </Btn>
-              </>
-            ) : null}
-            {canActivate ? (
-              <Btn disabled={busy} onClick={() => setConfirm("activate")}>
-                Activate
-              </Btn>
-            ) : null}
-            {canDeactivate ? (
-              <Btn variant="danger" disabled={busy} onClick={() => setConfirm("deactivate")}>
-                Deactivate
-              </Btn>
-            ) : null}
-            {canArchive ? (
-              <Btn disabled={busy} onClick={() => setConfirm("archive")}>
-                Archive
-              </Btn>
-            ) : null}
-          </div>
-          <div className="grid gap-4 lg:grid-cols-2">
-            <Panel title="Rule information">
-              <dl className="space-y-2 text-[13px]">
-                <Info label="Rule type" value={rule.rule_type_name ? `${rule.rule_type} · ${rule.rule_type_name}` : rule.rule_type || "—"} />
-                <Info label="Category" value={rule.category || "—"} />
-                <Info label="Description" value={rule.description || "—"} />
-                <Info label="Regulatory authority" value={rule.regulatory_authority || "—"} />
-                <Info label="Legal reference" value={rule.legal_reference || "—"} />
-                <Info label="Effective" value={rule.effective_from || "—"} />
-                <Info label="Expiry" value={rule.effective_until || "—"} />
-              </dl>
+              ) : null}
+              {canArchive ? (
+                <Btn disabled={busy} onClick={() => setConfirm("archive")}>
+                  Archive
+                </Btn>
+              ) : null}
+            </div>
+            <div className="grid gap-4 lg:grid-cols-2">
+              <Panel title="Rule information">
+                <dl className="space-y-2 text-[13px]">
+                  <Info label="Rule type" value={rule.rule_type_name ? `${rule.rule_type} · ${rule.rule_type_name}` : rule.rule_type || "—"} />
+                  <Info label="Category" value={rule.category || "—"} />
+                  <Info label="Description" value={rule.description || "—"} />
+                  <Info label="Regulatory authority" value={rule.regulatory_authority || "—"} />
+                  <Info label="Legal reference" value={rule.legal_reference || "—"} />
+                  <Info label="Regulatory source" value={rule.source || "—"} />
+                  <Info label="Effective" value={rule.effective_from || "—"} />
+                  <Info label="Expiry" value={rule.effective_until || "—"} />
+                </dl>
+              </Panel>
+              <Panel title="Jurisdiction">
+                <p className="text-[13px] text-foreground">{place || "—"}</p>
+                <p className="mt-2 text-[12px] text-muted-foreground">
+                  {rule.jurisdiction_type || "Federal"}
+                  {rule.timezone ? ` · ${rule.timezone}` : ""}
+                </p>
+              </Panel>
+              <Panel title="Applicability">
+                <dl className="space-y-2 text-[13px]">
+                  <Info label="Collector type" value={rule.collector_type || "Any"} />
+                  <Info label="Debt type" value={rule.debt_type || "Any"} />
+                  <Info label="Channel" value={rule.channel || "—"} />
+                  <Info label="Conditions" value={conditionText || "—"} />
+                </dl>
+              </Panel>
+              <Panel title="Enforcement">
+                <dl className="space-y-2 text-[13px]">
+                  <Info label="Action" value={rule.action || "—"} />
+                  <Info label="Enforcement" value={rule.enforcement || "—"} />
+                  <Info label="Priority" value={rule.priority == null ? "—" : String(rule.priority)} />
+                  <Info label="Override policy" value={rule.override_policy || "Not Permitted"} />
+                </dl>
+              </Panel>
+            </div>
+            <Panel title="Configured restrictions">
+              {settings.length === 0 ? (
+                <p className="text-[13px] text-muted-foreground">
+                  This rule has no extra settings. Its conditions decide when it applies.
+                </p>
+              ) : (
+                <dl className="space-y-2 text-[13px]">
+                  {settings.map((item) => (
+                    <Info key={item.key} label={item.label} value={item.value} />
+                  ))}
+                </dl>
+              )}
             </Panel>
-            <Panel title="Jurisdiction">
-              <p className="text-[13px] text-foreground">{place || "—"}</p>
-              <p className="mt-2 text-[12px] text-muted-foreground">
-                {rule.jurisdiction_type || "Federal"}
-                {rule.timezone ? ` · ${rule.timezone}` : ""}
+            <Panel
+              title="Associated clients"
+              description="Client selections are managed on each client."
+            >
+              <p className="text-[13px] text-muted-foreground">
+                {rule.client_id
+                  ? `This rule belongs to ${clientName} only.`
+                  : "This rule applies by jurisdiction. Open a client to review which rules are on for that client."}
               </p>
             </Panel>
-            <Panel title="Applicability">
+            <Panel title="Review and changes">
               <dl className="space-y-2 text-[13px]">
-                <Info label="Collector type" value={rule.collector_type || "Any"} />
-                <Info label="Debt type" value={rule.debt_type || "Any"} />
-                <Info label="Channel" value={rule.channel || "—"} />
-                <Info label="Conditions" value={conditionText || "—"} />
-              </dl>
-            </Panel>
-            <Panel title="Enforcement">
-              <dl className="space-y-2 text-[13px]">
-                <Info label="Action" value={rule.action || "—"} />
-                <Info label="Enforcement" value={rule.enforcement || "—"} />
-                <Info label="Override policy" value={rule.override_policy || "Not Permitted"} />
+                <Info label="Submitted by" value={rule.submitted_by || "—"} />
+                <Info
+                  label="Approved by"
+                  value={rule.approved_by ? `${rule.approved_by} · ${formatWhen(rule.approved_at)}` : "—"}
+                />
+                <Info label="Created" value={`${rule.created_by || "—"} · ${formatWhen(rule.created_at)}`} />
+                <Info
+                  label="Last updated"
+                  value={`${rule.updated_by || rule.created_by || "—"} · ${formatWhen(rule.updated_at || rule.created_at)}`}
+                />
               </dl>
             </Panel>
           </div>
-          <Panel title="Configured restrictions">
-            {configEntries.length === 0 ? (
-              <p className="text-[13px] text-muted-foreground">No category fields are stored yet.</p>
-            ) : (
-              <dl className="space-y-2 text-[13px]">
-                {configEntries.map(([key, value]) => (
-                  <Info
-                    key={key}
-                    label={key.replace(/_/g, " ")}
-                    value={
-                      Array.isArray(value)
-                        ? value.join(", ") || "—"
-                        : value == null || value === ""
-                          ? "—"
-                          : String(value)
-                    }
-                  />
-                ))}
-              </dl>
-            )}
-          </Panel>
-          <Panel
-            title="Associated clients"
-            description="Client selections are managed on each client."
-          >
-            <p className="text-[13px] text-muted-foreground">
-              {rule.client_id
-                ? `This rule belongs to client ${rule.client_id}.`
-                : "This rule applies by jurisdiction. Open a client to review which rules are on for that client."}
-            </p>
-          </Panel>
-          <Panel title="Last updated">
-            <p className="text-[13px] text-foreground">
-              {rule.updated_by || rule.created_by || "—"} · {formatWhen(rule.updated_at || rule.created_at)}
-            </p>
-          </Panel>
+          <div className="xl:sticky xl:top-4 xl:self-start">
+            <RuleAiExplanation key={`${rule.id}-${rule.version}`} rule={rule} />
+          </div>
         </div>
       ) : (
         <Panel title="Audit history" description="Read-only record of changes to this rule.">
@@ -347,19 +387,23 @@ export function PayFlowComplianceRuleDetailPage() {
           ) : (
             <DataTable
               minWidth={980}
-              head={["Action", "Modified by", "Date / time", "Version", "Previous value", "Updated value"]}
+              head={["Action", "Modified by", "Date / time", "Version", "Change reason", "Approval", "Values"]}
             >
               {audit.map((entry) => (
                 <Tr key={entry.id}>
-                  <Td className="whitespace-normal">{entry.action}</Td>
+                  <Td className="max-w-[220px] whitespace-normal">
+                    {entry.action}
+                    {entry.client ? <p className="text-xs text-muted-foreground">{entry.client}</p> : null}
+                  </Td>
                   <Td>{entry.by}</Td>
                   <Td>{formatWhen(entry.at)}</Td>
                   <Td>{entry.version}</Td>
-                  <Td className="max-w-[280px] whitespace-normal">
-                    <pre className="max-h-40 overflow-auto text-[11px]">{valueText(entry.before)}</pre>
+                  <Td className="max-w-[320px] min-w-[200px] text-xs whitespace-normal">{entry.reason}</Td>
+                  <Td>
+                    <StatusPill>{entry.approval}</StatusPill>
                   </Td>
-                  <Td className="max-w-[280px] whitespace-normal">
-                    <pre className="max-h-40 overflow-auto text-[11px]">{valueText(entry.after)}</pre>
+                  <Td>
+                    <CompareVersions before={entry.before} after={entry.after} />
                   </Td>
                 </Tr>
               ))}
@@ -414,7 +458,7 @@ export function PayFlowComplianceRuleDetailPage() {
           {confirm === "deactivate"
             ? "Deactivating stops this rule from applying to future collection activity. A reason is required."
             : confirm === "approve-hold"
-              ? "This approves the rule and leaves it inactive. There is no scheduled activation date on the server. Activate it later when it should take effect."
+              ? "This approves the rule and leaves it inactive. Activate it later when it should take effect."
               : confirm === "archive"
                 ? "Archiving removes the rule from the active list. An active rule has to be deactivated first."
                 : "The rule status updates after the server confirms the change."}

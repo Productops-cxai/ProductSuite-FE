@@ -1,7 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import { ApiError } from "../../../api/client";
 import { getEmailSubjectsTrend, listEmailSubjects } from "../../../api/emailSubjects";
-import { FilterBar, FilterSelect, KpiCard, KpiGrid, Panel } from "../../payflow-ui";
+import {
+  EmptyState,
+  FilterMultiSelect,
+  FilterSelect,
+  KpiCard,
+  Panel,
+  SearchInput,
+  Skeleton,
+  StatusPill,
+  Td,
+  Tr,
+} from "../lovable/payflow-ui";
 import { usePayFlowAccess } from "../../../context/PayFlowAccessContext";
 import { formatCount, formatRate } from "../../../lib/emailSubjectFormat";
 import type {
@@ -10,29 +21,54 @@ import type {
   EmailSubjectsResponse,
   EmailSubjectsTrendResponse,
 } from "../../../types/emailSubjects";
-import { EmailInsightPanel } from "./EmailInsightPanel";
 import { EmailSubjectDetailsModal } from "./EmailSubjectDetailsModal";
+import { SubjectInsightButton } from "./SubjectInsightButton";
 import { SubjectTrendChart } from "./SubjectTrendChart";
 
 const DATE_LABELS: Record<string, string> = {
   today: "Today",
-  "7d": "Last 7 days",
-  "30d": "Last 30 days",
-  custom: "Custom range",
+  "7d": "Last 7 Days",
+  "30d": "Last 30 Days",
+  custom: "Custom Range",
 };
 
 const SORTS: { key: string; label: string }[] = [
-  { key: "subject", label: "Subject" },
-  { key: "sent", label: "Sent" },
+  { key: "subject", label: "Email Subject" },
+  { key: "sent", label: "Emails Sent" },
   { key: "delivered", label: "Delivered" },
-  { key: "opens", label: "Opens" },
-  { key: "open_rate", label: "Open rate" },
-  { key: "clicks", label: "Clicks" },
-  { key: "click_rate", label: "Click rate" },
-  { key: "initiated", label: "Initiated" },
-  { key: "completed", label: "Payments" },
-  { key: "conversion", label: "Conversion" },
+  { key: "opens", label: "Unique Opens" },
+  { key: "open_rate", label: "Open Rate" },
+  { key: "clicks", label: "Unique Clicks" },
+  { key: "click_rate", label: "Click Rate" },
+  { key: "payment_link_clicks", label: "Payment Link Clicks" },
+  { key: "initiated", label: "Payment Initiated" },
+  { key: "completed", label: "Completed Payments" },
+  { key: "conversion", label: "Payment Conversion Rate" },
 ];
+
+const GHOST_BUTTON =
+  "inline-flex h-9 items-center gap-1.5 rounded-md px-3 text-[12.5px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground";
+
+function FiltersIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+      <path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4" />
+    </svg>
+  );
+}
+
+function ResetIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+      <path d="M3 3v5h5" />
+    </svg>
+  );
+}
+
+function formatDay(value: Date) {
+  return value.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+}
 
 const KEY_METRIC_KEYS = new Set([
   "subject",
@@ -57,6 +93,8 @@ function cell(row: EmailSubjectRow, key: string) {
       return formatCount(row.clicks);
     case "click_rate":
       return formatRate(row.click_rate);
+    case "payment_link_clicks":
+      return formatCount(row.payment_link_clicks);
     case "initiated":
       return formatCount(row.initiated);
     case "completed":
@@ -91,10 +129,10 @@ export function EmailSubjectPerformanceSection({
   const [strategyId, setStrategyId] = useState("");
   const [reminderStage, setReminderStage] = useState("");
   const [purpose, setPurpose] = useState("");
+  const [sender, setSender] = useState("");
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [advanced, setAdvanced] = useState(false);
-  const [notesOpen, setNotesOpen] = useState(false);
   const [sort, setSort] = useState("completed");
   const [order, setOrder] = useState<"asc" | "desc">("desc");
   const [groupBy, setGroupBy] = useState<"overall" | "client" | "workflow" | "stage">("overall");
@@ -126,9 +164,10 @@ export function EmailSubjectPerformanceSection({
       strategy_id: strategyId ? Number(strategyId) : undefined,
       reminder_stage: reminderStage || undefined,
       purpose: purpose || undefined,
+      sender: clientId ? sender || undefined : undefined,
       search: search || undefined,
     }),
-    [dateRange, dateFrom, dateTo, clientId, portfolioIds, strategyId, reminderStage, purpose, search],
+    [dateRange, dateFrom, dateTo, clientId, portfolioIds, strategyId, reminderStage, purpose, sender, search],
   );
 
   useEffect(() => {
@@ -155,7 +194,7 @@ export function EmailSubjectPerformanceSection({
   }, [accessLoading, canView, dateInvalid, filters, sort, order]);
 
   useEffect(() => {
-    if (accessLoading || !canView || dateInvalid) return;
+    if (accessLoading || !canView || dateInvalid || !allMetrics) return;
     let cancelled = false;
     setTrendLoading(true);
     setTrendError("");
@@ -175,7 +214,7 @@ export function EmailSubjectPerformanceSection({
     return () => {
       cancelled = true;
     };
-  }, [accessLoading, canView, dateInvalid, filters, groupBy, trendPeriod]);
+  }, [accessLoading, canView, dateInvalid, allMetrics, filters, groupBy, trendPeriod]);
 
   const options = data?.filter_options;
   const clients = options?.clients || [];
@@ -189,8 +228,11 @@ export function EmailSubjectPerformanceSection({
     ? options.reminder_stages
     : ["First reminder", "Second reminder", "Final reminder", "Payment plan", "Promise to pay"];
   const purposes = options?.purposes || [];
+  const senders = clientId ? options?.senders || [] : [];
+  const portfolioNames = portfolios.map((item) => item.name);
+  const advancedApplied = Boolean(portfolioIds.length || strategyId || reminderStage || purpose);
   const dateRanges = options?.date_ranges?.length
-    ? options.date_ranges
+    ? ["30d", "7d", "today", "custom"].filter((value) => options.date_ranges.includes(value))
     : ["30d", "7d", "today", "custom"];
 
   function resetFilters() {
@@ -202,6 +244,7 @@ export function EmailSubjectPerformanceSection({
     setStrategyId("");
     setReminderStage("");
     setPurpose("");
+    setSender("");
     setSearchInput("");
     setSearch("");
     setSort("completed");
@@ -232,44 +275,55 @@ export function EmailSubjectPerformanceSection({
     });
   }
 
+  const noLeader = `Minimum ${formatCount(data?.measurement.min_deliveries ?? 100)} deliveries for conversion rankings`;
+  const leaderRows = data?.leaders;
   const leaders = [
     {
       id: "opened",
       label: "Most Opened",
       metric: "opens" as const,
-      row: data?.leaders.opened,
-      value: data?.leaders.opened ? formatRate(data.leaders.opened.open_rate) : "—",
+      row: leaderRows?.opened,
+      value: formatCount(leaderRows?.opened?.opens),
+      hint: `${formatRate(leaderRows?.opened?.open_rate)} estimated open rate`,
     },
     {
       id: "clicked",
       label: "Most Clicked",
       metric: "clicks" as const,
-      row: data?.leaders.clicked,
-      value: data?.leaders.clicked ? formatRate(data.leaders.clicked.click_rate) : "—",
+      row: leaderRows?.clicked,
+      value: formatCount(leaderRows?.clicked?.clicks),
+      hint: `${formatRate(leaderRows?.clicked?.click_rate)} click rate`,
     },
     {
       id: "payments",
-      label: "Best Payments",
+      label: "Most Payments",
       metric: "completed" as const,
-      row: data?.leaders.payments,
-      value: data?.leaders.payments ? formatCount(data.leaders.payments.completed) : "—",
+      row: leaderRows?.payments,
+      value: formatCount(leaderRows?.payments?.completed),
+      hint: "Completed payment transactions",
     },
     {
       id: "conversion",
       label: "Best Conversion",
       metric: "conversion" as const,
-      row: data?.leaders.conversion,
-      value: data?.leaders.conversion ? formatRate(data.leaders.conversion.conversion) : "—",
+      row: leaderRows?.conversion,
+      value: formatRate(leaderRows?.conversion?.conversion),
+      hint: `${formatCount(leaderRows?.conversion?.completed)} completed payments · ${formatCount(leaderRows?.conversion?.delivered)} delivered`,
     },
   ];
+  const rows = data?.rows || [];
+  const throughDate =
+    dateRange === "custom" && dateTo ? new Date(`${dateTo}T12:00:00`) : new Date();
+  const measurement = data?.measurement;
 
   if (!accessLoading && !canView) {
     return (
       <Panel
         title="Email Subject Performance"
-        description="Subject-level email results sit here, after communication performance and before payment outcomes."
+        description="Successful payment transactions by email subject"
+        className="mb-5"
       >
-        <p className="text-[13px] text-slate-500 dark:text-slate-400">
+        <p className="text-[13px] text-muted-foreground">
           Analytics access is required to view email subject performance for your clients.
         </p>
       </Panel>
@@ -277,324 +331,372 @@ export function EmailSubjectPerformanceSection({
   }
 
   return (
-    <Panel
-      title="Email Subject Performance"
-      description="Which subjects were opened, clicked, and paid. Rates use delivered emails as the denominator."
-      action={
-        <button
-          type="button"
-          onClick={() => setNotesOpen((open) => !open)}
-          className="text-[12px] font-medium text-primary"
-        >
-          {notesOpen ? "Hide measurement notes" : "Measurement notes"}
-        </button>
-      }
-    >
-      {notesOpen && data?.measurement ? (
-        <div className="mb-4 rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 text-[12.5px] leading-relaxed text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
-          <p>Rates use {data.measurement.rate_denominator} as the denominator and are shown as percentages.</p>
-          <p className="mt-1">
-            Conversion is treated as reliable from {formatCount(data.measurement.min_deliveries)} delivered
-            emails. Subjects below that are marked as a low sample.
-          </p>
-          <p className="mt-1">
-            Payments are credited within             {data.measurement.attribution_window_days} days (
-            {data.measurement.attribution_rule.split("_").join(" ")}).
-          </p>
-          <p className="mt-1">
-            {data.measurement.opens_are_estimated
-              ? "Opens are estimates. Automatic opens by mail apps are excluded."
-              : "Opens are counted from tracking events."}
-          </p>
-          <p className="mt-1">
-            {formatCount(data.unattributed_payments)} successful payments in this period could not be credited
-            to a message.
-          </p>
-        </div>
-      ) : null}
-
-      <FilterBar>
-        <label className="flex h-9 items-center gap-2 rounded-md border border-slate-200 bg-white px-3 dark:border-slate-600 dark:bg-slate-900">
-          <span className="shrink-0 text-[11px] font-medium text-slate-500">Search</span>
-          <input
-            value={searchInput}
-            onChange={(event) => setSearchInput(event.target.value)}
-            placeholder="Subject text"
-            className="min-w-0 flex-1 bg-transparent text-[13px] text-slate-900 outline-none dark:text-slate-100"
-            aria-label="Search subjects"
-          />
-        </label>
-        <FilterSelect
-          label="Date"
-          value={dateRange}
-          onChange={setDateRange}
-          options={dateRanges.map((value) => ({ value, label: DATE_LABELS[value] || value }))}
-        />
-        <FilterSelect
-          label="Client"
-          value={clientId || "all"}
-          onChange={(value) => {
-            setClientId(value === "all" ? "" : value);
-            setPortfolioIds([]);
-            setStrategyId("");
-          }}
-          options={[
-            { value: "all", label: "All clients" },
-            ...clients.map((client) => ({ value: String(client.id), label: client.name })),
-          ]}
-        />
-        <button
-          type="button"
-          onClick={() => setAdvanced((open) => !open)}
-          className="h-9 rounded-md border border-slate-200 px-3 text-[12px] font-medium text-slate-700 dark:border-slate-600 dark:text-slate-200"
-        >
-          {advanced ? "Hide advanced" : "Advanced filters"}
-        </button>
-        <button
-          type="button"
-          onClick={resetFilters}
-          className="h-9 rounded-md px-3 text-[12px] font-medium text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-        >
-          Reset
-        </button>
-      </FilterBar>
-
-      {dateRange === "custom" ? (
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-2 text-[12px] text-slate-500">
-            From
-            <input
-              type="date"
-              value={dateFrom}
-              onChange={(event) => setDateFrom(event.target.value)}
-              className="h-9 rounded-md border border-slate-200 bg-white px-2 text-[13px] text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
-            />
-          </label>
-          <label className="flex items-center gap-2 text-[12px] text-slate-500">
-            To
-            <input
-              type="date"
-              value={dateTo}
-              onChange={(event) => setDateTo(event.target.value)}
-              className="h-9 rounded-md border border-slate-200 bg-white px-2 text-[13px] text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
-            />
-          </label>
-        </div>
-      ) : null}
-      {dateInvalid ? (
-        <p className="mb-3 text-[12.5px] text-amber-700 dark:text-amber-300">
-          Choose a start date on or before the end date.
-        </p>
-      ) : null}
-
-      {advanced ? (
-        <FilterBar>
-          <FilterSelect
-            label="Workflow"
-            value={strategyId || "all"}
-            onChange={(value) => setStrategyId(value === "all" ? "" : value)}
-            options={[
-              { value: "all", label: "All workflows" },
-              ...workflows.map((item) => ({ value: String(item.id), label: item.name })),
-            ]}
-          />
-          <FilterSelect
-            label="Reminder"
-            value={reminderStage || "all"}
-            onChange={(value) => setReminderStage(value === "all" ? "" : value)}
-            options={[{ value: "all", label: "All stages" }, ...stages.map((item) => ({ value: item, label: item }))]}
-          />
-          <FilterSelect
-            label="Purpose"
-            value={purpose || "all"}
-            onChange={(value) => setPurpose(value === "all" ? "" : value)}
-            options={[
-              { value: "all", label: "All purposes" },
-              ...purposes.map((item) => ({ value: item, label: item })),
-            ]}
-          />
-          {clientId && portfolios.length > 0 ? (
-            <div className="rounded-md border border-slate-200 px-3 py-2 dark:border-slate-600">
-              <p className="text-[11px] font-medium text-slate-500">Portfolios</p>
-              <div className="mt-1 flex flex-wrap gap-2">
-                {portfolios.map((item) => {
-                  const checked = portfolioIds.includes(item.id);
-                  return (
-                    <label key={item.id} className="flex items-center gap-1.5 text-[12px] text-slate-700 dark:text-slate-200">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() =>
-                          setPortfolioIds((current) =>
-                            checked ? current.filter((id) => id !== item.id) : [...current, item.id],
-                          )
-                        }
-                      />
-                      {item.name}
-                    </label>
-                  );
-                })}
-              </div>
-            </div>
-          ) : null}
-        </FilterBar>
-      ) : null}
-
-      {error ? (
-        <p className="mb-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
-          {error}
-        </p>
-      ) : null}
-
-      <KpiGrid className="lg:grid-cols-4">
-        {loading && !data
-          ? Array.from({ length: 4 }).map((_, index) => (
-              <div
-                key={index}
-                className="h-[96px] animate-pulse rounded-lg border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800"
-              />
-            ))
-          : leaders.map((card) => (
-              <div key={card.id}>
-                <KpiCard
-                  label={card.label}
-                  value={card.value}
-                  hint={
-                    card.row?.subject ||
-                    (card.id === "conversion" ? "Not enough deliveries to rank conversion" : "No subject in this selection")
-                  }
-                  onClick={card.row ? () => setOpenKey(card.row!.subject_key) : undefined}
-                />
-                <EmailInsightPanel
-                  label="AI insight"
-                  request={{ ...filters, scope: "kpi", metric: card.metric }}
-                />
-              </div>
-            ))}
-      </KpiGrid>
-
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[12px] text-slate-500 dark:text-slate-400">
-          {loading ? "Loading subjects…" : `${formatCount(data?.total ?? 0)} subjects`}
-        </p>
-        <button
-          type="button"
-          onClick={toggleMetrics}
-          className="inline-flex items-center gap-1 text-[12px] font-medium text-slate-600 hover:text-primary dark:text-slate-300"
-        >
-          {allMetrics ? "Key metrics" : "All metrics"}
-          <span aria-hidden="true">{allMetrics ? "▴" : "▾"}</span>
-        </button>
-      </div>
-
-      <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">
-        <table className={`${allMetrics ? "min-w-[920px]" : "min-w-[800px]"} w-full text-left text-[12.5px]`}>
-          <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-            <tr>
-              {displayedColumns.map((column) => (
-                <th key={column.key} className="px-3 py-2 font-semibold" aria-sort={sort === column.key ? (order === "asc" ? "ascending" : "descending") : "none"}>
-                  <button type="button" className="inline-flex items-center gap-1" onClick={() => toggleSort(column.key)}>
-                    {column.label}
-                    {sort === column.key ? (order === "asc" ? "↑" : "↓") : ""}
-                  </button>
-                </th>
-              ))}
-              <th className="px-3 py-2 font-semibold"> </th>
-            </tr>
-          </thead>
-          <tbody>
-            {!loading && (data?.rows.length ?? 0) === 0 ? (
-              <tr>
-                <td colSpan={displayedColumns.length + 1} className="px-3 py-8 text-center text-slate-500">
-                  No email subjects match these filters.
-                </td>
-              </tr>
-            ) : (
-              (data?.rows || []).map((row) => (
-                <tr key={row.subject_key} className="border-t border-slate-100 align-top dark:border-slate-800">
-                  <td className="px-3 py-2.5">
-                    <button
-                      type="button"
-                      className="text-left font-medium text-slate-900 hover:text-primary dark:text-slate-50"
-                      onClick={() => setOpenKey(row.subject_key)}
-                    >
-                      {row.subject}
-                    </button>
-                    <p className="mt-0.5 text-[11px] text-slate-500">
-                      {(row.contexts || []).slice(0, 2).join(" · ") || "No client context"}
-                      {row.variations > 1 ? ` · ${row.variations} body versions` : ""}
-                      {row.low_sample ? " · Low sample" : ""}
-                    </p>
-                    <EmailInsightPanel
-                      label="AI insight"
-                      request={{ ...filters, scope: "subject", subject_key: row.subject_key }}
-                    />
-                  </td>
-                  {displayedColumns.slice(1).map((column) => (
-                    <td key={column.key} className="tabular px-3 py-2.5 text-slate-700 dark:text-slate-200">
-                      {cell(row, column.key)}
-                    </td>
-                  ))}
-                  <td className="px-3 py-2.5">
-                    <button
-                      type="button"
-                      className="text-[12px] font-medium text-primary"
-                      onClick={() => setOpenKey(row.subject_key)}
-                    >
-                      View details
-                    </button>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      <section className="mt-5">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-[13px] font-semibold text-slate-900 dark:text-slate-50">Performance trend</h3>
+    <section className="mb-5 min-w-0" aria-label="Email Subject Performance">
+      <Panel
+        title="Email Subject Performance"
+        description="Successful payment transactions by email subject"
+        action={<StatusPill>Live data · through {formatDay(throughDate)}</StatusPill>}
+        bodyClassName="!px-0 !pb-0"
+      >
+        <div className="px-5">
           <div className="flex flex-wrap gap-2">
             <FilterSelect
-              label="Group"
-              value={groupBy}
-              onChange={(value) => setGroupBy(value as typeof groupBy)}
-              options={[
-                { value: "overall", label: "Overall" },
-                { value: "client", label: "By client" },
-                { value: "workflow", label: "By workflow" },
-                { value: "stage", label: "By reminder stage" },
-              ]}
+              label="Date Range"
+              className="w-auto"
+              value={dateRange}
+              onChange={setDateRange}
+              options={dateRanges.map((value) => ({ value, label: DATE_LABELS[value] || value }))}
             />
             <FilterSelect
-              label="Period"
-              value={trendPeriod}
-              onChange={(value) => setTrendPeriod(value === "weekly" ? "weekly" : "daily")}
+              label="Client"
+              className="w-auto"
+              value={clientId || "all"}
+              onChange={(value) => {
+                setClientId(value === "all" ? "" : value);
+                setPortfolioIds([]);
+                setStrategyId("");
+                setSender("");
+              }}
               options={[
-                { value: "daily", label: "Daily" },
-                { value: "weekly", label: "Weekly" },
+                { value: "all", label: "All Clients" },
+                ...clients.map((client) => ({ value: String(client.id), label: client.name })),
               ]}
             />
+            {senders.length > 0 || sender ? (
+              <FilterSelect
+                label="Sender Email"
+                className="w-auto"
+                value={sender || "all"}
+                onChange={(value) => setSender(value === "all" ? "" : value)}
+                options={[
+                  { value: "all", label: "All Senders" },
+                  ...[...new Set(sender ? [sender, ...senders] : senders)].map((value) => ({
+                    value,
+                    label: value,
+                  })),
+                ]}
+              />
+            ) : null}
+            <button
+              type="button"
+              aria-expanded={advanced}
+              onClick={() => setAdvanced((open) => !open)}
+              className={GHOST_BUTTON}
+            >
+              <FiltersIcon />
+              Filters{advancedApplied ? " · Applied" : ""}
+            </button>
+            <button type="button" onClick={resetFilters} className={GHOST_BUTTON}>
+              <ResetIcon />
+              Reset
+            </button>
           </div>
-        </div>
-        {trendError ? <p className="mb-2 text-[12.5px] text-red-600">{trendError}</p> : null}
-        {trendLoading && !trend ? (
-          <div className="h-36 animate-pulse rounded-lg bg-slate-100 dark:bg-slate-800" />
-        ) : (
-          <SubjectTrendChart
-            series={(trend?.series || []).map((item) => ({
-              label: item.label,
-              points: item.points.map((point) => ({ date: point.date, value: point.payments })),
-            }))}
-            emptyLabel="No completed-payment trend for this selection."
+
+          {advanced ? (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {clientId ? (
+                <FilterMultiSelect
+                  label="Sub-Client / Portfolio"
+                  allLabel="All Portfolios"
+                  selected={portfolios
+                    .filter((item) => portfolioIds.includes(item.id))
+                    .map((item) => item.name)}
+                  onChange={(names) =>
+                    setPortfolioIds(
+                      portfolios.filter((item) => names.includes(item.name)).map((item) => item.id),
+                    )
+                  }
+                  options={[...new Set(portfolioNames)]}
+                />
+              ) : null}
+              <FilterSelect
+                label="Workflow / Strategy"
+                className="w-auto"
+                value={strategyId || "all"}
+                onChange={(value) => setStrategyId(value === "all" ? "" : value)}
+                options={[
+                  { value: "all", label: "All Workflows" },
+                  ...workflows.map((item) => ({ value: String(item.id), label: item.name })),
+                ]}
+              />
+              <FilterSelect
+                label="Reminder Type"
+                className="w-auto"
+                value={reminderStage || "all"}
+                onChange={(value) => setReminderStage(value === "all" ? "" : value)}
+                options={[
+                  { value: "all", label: "All Reminder Types" },
+                  ...stages.map((item) => ({ value: item, label: item })),
+                ]}
+              />
+              {allMetrics || purpose ? (
+                <FilterSelect
+                  label="Purpose"
+                  className="w-auto"
+                  value={purpose || "all"}
+                  onChange={(value) => setPurpose(value === "all" ? "" : value)}
+                  options={[
+                    { value: "all", label: "All Purposes" },
+                    ...purposes.map((item) => ({ value: item, label: item })),
+                  ]}
+                />
+              ) : null}
+            </div>
+          ) : null}
+
+          {dateRange === "custom" ? (
+            <div className="mt-3 flex flex-wrap gap-3">
+              {(
+                [
+                  ["From", dateFrom, setDateFrom],
+                  ["To", dateTo, setDateTo],
+                ] as const
+              ).map(([label, value, setValue]) => (
+                <label key={label} className="text-xs text-muted-foreground">
+                  {label}{" "}
+                  <input
+                    type="date"
+                    aria-label={label}
+                    value={value}
+                    onChange={(event) => setValue(event.target.value)}
+                    className="rounded-md border border-border bg-card p-2 text-foreground"
+                  />
+                </label>
+              ))}
+              {dateInvalid ? (
+                <p role="alert" className="self-center text-xs text-destructive">
+                  {!dateFrom || !dateTo
+                    ? "Choose a start and an end date."
+                    : "Choose an end date on or after the start date."}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
+          <SearchInput
+            className="mt-3 max-w-md"
+            value={searchInput}
+            onChange={setSearchInput}
+            placeholder="Search email subjects"
           />
+
+          {error ? (
+            <p
+              role="alert"
+              className="mt-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-[13px] text-destructive"
+            >
+              {error}
+            </p>
+          ) : null}
+
+          <div className="my-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {loading && !data
+              ? Array.from({ length: 4 }, (_, index) => <Skeleton key={index} className="h-28" />)
+              : leaders.map((card) => (
+                  <div key={card.id} className="relative min-w-0">
+                    <div className="absolute top-2 right-2 z-10">
+                      <SubjectInsightButton
+                        row={card.row}
+                        label={`${card.label} subject`}
+                        request={{ ...filters, scope: "kpi", metric: card.metric }}
+                        onDetails={(row) => setOpenKey(row.subject_key)}
+                      />
+                    </div>
+                    <KpiCard
+                      label={card.label}
+                      value={card.row ? card.value : "No qualifying data"}
+                      hint={card.row ? card.hint : noLeader}
+                    />
+                    <p className="mt-2 min-h-9 text-xs leading-relaxed font-medium text-foreground">
+                      {card.row?.subject ?? "No data for this selection"}
+                    </p>
+                  </div>
+                ))}
+          </div>
+
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[11px] text-muted-foreground">
+              Opens are estimates · Payments count successful transactions
+            </p>
+            <button type="button" onClick={toggleMetrics} className={GHOST_BUTTON}>
+              {allMetrics ? "Key metrics" : "All metrics"}
+              <svg
+                viewBox="0 0 24 24"
+                className={`size-3.5 ${allMetrics ? "rotate-180" : ""}`}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden
+              >
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </button>
+          </div>
+
+          <details className="mb-3 text-[11px] text-muted-foreground">
+            <summary className="cursor-pointer">
+              Measurement notes · {formatCount(data?.unattributed_payments)} not attributed
+            </summary>
+            {measurement ? (
+              <p className="mt-2 leading-relaxed">
+                Open tracking is estimated due to privacy protections and automated email-client
+                activity. All rates use Delivered as the denominator. Conversion rankings require{" "}
+                {formatCount(measurement.min_deliveries)} deliveries. Attribution uses the last
+                payment-link click within {measurement.attribution_window_days} days; each successful
+                transaction is credited once. {formatCount(data?.unattributed_payments)} successful
+                transactions have no subject attribution. Outcomes depend on client mix, reminder
+                stage and email body, not just the subject.
+              </p>
+            ) : null}
+          </details>
+        </div>
+
+        {loading && !data ? (
+          <div className="px-5 pb-4" role="status">
+            <Skeleton className="h-20" />
+            <span className="sr-only">Loading subject performance</span>
+          </div>
+        ) : error ? null : !rows.length ? (
+          <div className="px-5 pb-5">
+            <EmptyState
+              title="No subject performance data"
+              description={
+                search
+                  ? "No subjects match this search and selected filters."
+                  : "No email deliveries are available for this client, period or reminder context."
+              }
+              action={
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="h-9 rounded-md border border-border bg-card px-3 text-[12.5px] font-medium text-foreground hover:bg-accent"
+                >
+                  Clear filters
+                </button>
+              }
+            />
+          </div>
+        ) : (
+          <div className="max-h-[440px] overflow-auto" aria-busy={loading}>
+            <table
+              className={`w-full ${allMetrics ? "min-w-[1550px]" : "min-w-[800px]"} border-collapse text-xs`}
+            >
+              <thead className="sticky top-0 z-10 bg-surface">
+                <tr>
+                  {displayedColumns.map((column) => (
+                    <th
+                      key={column.key}
+                      aria-sort={
+                        sort === column.key ? (order === "asc" ? "ascending" : "descending") : "none"
+                      }
+                      className="border-y border-border px-3 py-2 text-left whitespace-nowrap"
+                    >
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                        onClick={() => toggleSort(column.key)}
+                      >
+                        {column.label}
+                        {sort === column.key ? (order === "asc" ? "↑" : "↓") : ""}
+                      </button>
+                    </th>
+                  ))}
+                  <th className="sticky right-0 border-y border-border bg-surface px-3 text-left text-[11px]">
+                    Details
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <Tr key={row.subject_key}>
+                    <Td className="max-w-[290px] min-w-[250px] whitespace-normal">
+                      <p className="leading-relaxed font-semibold">{row.subject}</p>
+                      <p className="mt-1 text-[10px] text-muted-foreground">
+                        {row.variations} body {row.variations === 1 ? "variation" : "variations"}
+                        {row.low_sample ? " · Low sample" : ""}
+                      </p>
+                    </Td>
+                    {displayedColumns.slice(1).map((column) => (
+                      <Td key={column.key} className="tabular px-3">
+                        {cell(row, column.key)}
+                      </Td>
+                    ))}
+                    <Td className="sticky right-0 bg-card">
+                      <span className="inline-flex items-center">
+                        <SubjectInsightButton
+                          row={row}
+                          label={row.subject}
+                          request={{ ...filters, scope: "subject", subject_key: row.subject_key }}
+                          onDetails={(item) => setOpenKey(item.subject_key)}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setOpenKey(row.subject_key)}
+                          className={GHOST_BUTTON}
+                        >
+                          View Details
+                        </button>
+                      </span>
+                    </Td>
+                  </Tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
-        {trend && trend.more_groups > 0 ? (
-          <p className="mt-1 text-[11px] text-slate-400">
-            {trend.more_groups} more groups are omitted. The chart keeps the five with the most completed payments.
-          </p>
+
+        {allMetrics ? (
+          <div className="border-t border-border px-5 py-4">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-[13px] font-semibold text-foreground">
+                Completed payments over time
+              </h3>
+              <div className="flex flex-wrap gap-2">
+                <FilterSelect
+                  label="Group by"
+                  className="w-auto"
+                  value={groupBy}
+                  onChange={(value) => setGroupBy(value as typeof groupBy)}
+                  options={[
+                    { value: "overall", label: "Overall" },
+                    { value: "client", label: "Client" },
+                    { value: "workflow", label: "Workflow" },
+                    { value: "stage", label: "Reminder Type" },
+                  ]}
+                />
+                <FilterSelect
+                  label="Period"
+                  className="w-auto"
+                  value={trendPeriod}
+                  onChange={(value) => setTrendPeriod(value === "weekly" ? "weekly" : "daily")}
+                  options={[
+                    { value: "daily", label: "Daily" },
+                    { value: "weekly", label: "Weekly" },
+                  ]}
+                />
+              </div>
+            </div>
+            {trendError ? <p className="mb-2 text-xs text-destructive">{trendError}</p> : null}
+            {trendLoading && !trend ? (
+              <Skeleton className="h-36" />
+            ) : (
+              <SubjectTrendChart
+                series={(trend?.series || []).map((item) => ({
+                  label: item.label,
+                  points: item.points.map((point) => ({ date: point.date, value: point.payments })),
+                }))}
+                emptyLabel="No completed payments in this selection."
+              />
+            )}
+            {trend && trend.more_groups > 0 ? (
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                {trend.more_groups} more groups are not shown. The chart keeps the five with the most
+                completed payments.
+              </p>
+            ) : null}
+          </div>
         ) : null}
-      </section>
+      </Panel>
 
       <EmailSubjectDetailsModal
         filters={filters}
@@ -602,6 +704,6 @@ export function EmailSubjectPerformanceSection({
         onSubjectKey={setOpenKey}
         onClose={() => setOpenKey(null)}
       />
-    </Panel>
+    </section>
   );
 }

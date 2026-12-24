@@ -133,18 +133,18 @@ export interface ImportRun {
 
 export const importKindLabel: Record<ImportKind, string> = {
   client: "Client & Sub-Client Import",
-  account: "Daily CRM Account File",
+  account: "Account File",
 };
 
 export const acceptedTypes = ".csv,.xlsx";
 
 export const clientImportRecords: ImportRecord[] = [
-  { id: "r1", clientId: "CL-1001", clientName: "PayPal", subClientId: "SC-2001", subClientName: "PayPal Loans", action: "No Change" },
-  { id: "r2", clientId: "CL-1001", clientName: "PayPal", subClientId: "SC-2002", subClientName: "PayPal Finance", action: "Update" },
-  { id: "r3", clientId: "CL-1001", clientName: "PayPal", subClientId: "SC-2003", subClientName: "PayPal Third Party", action: "Update" },
-  { id: "r4", clientId: "CL-1001", clientName: "PayPal", subClientId: "SC-2010", subClientName: "PayPal Business Credit", action: "Create" },
-  { id: "r5", clientId: "CL-1002", clientName: "Canadian Tire", subClientId: "SC-2101", subClientName: "Canadian Tire Triangle Cards", action: "Update" },
-  { id: "r6", clientId: "CL-1002", clientName: "Canadian Tire", subClientId: "SC-21X", subClientName: "Canadian Tire Auto Service", action: "Error", note: "Invalid identifier" },
+  { id: "r1", clientId: "CL-1001", clientName: "CLIENT X", subClientId: "SC-2001", subClientName: "CLIENT X Loans", action: "No Change" },
+  { id: "r2", clientId: "CL-1001", clientName: "CLIENT X", subClientId: "SC-2002", subClientName: "CLIENT X Finance", action: "Update" },
+  { id: "r3", clientId: "CL-1001", clientName: "CLIENT X", subClientId: "SC-2003", subClientName: "CLIENT X Third Party", action: "Update" },
+  { id: "r4", clientId: "CL-1001", clientName: "CLIENT X", subClientId: "SC-2010", subClientName: "CLIENT X Business Credit", action: "Create" },
+  { id: "r5", clientId: "CL-1002", clientName: "CLIENT Y", subClientId: "SC-2101", subClientName: "CLIENT Y Cards", action: "Update" },
+  { id: "r6", clientId: "CL-1002", clientName: "CLIENT Y", subClientId: "SC-21X", subClientName: "CLIENT Y Auto Service", action: "Error", note: "Invalid identifier" },
   { id: "r7", clientId: "CL-1090", clientName: "Maple Telecom", subClientId: "SC-3001", subClientName: "Maple Mobile", action: "Create" },
   { id: "r8", clientId: "CL-1090", clientName: "Maple Telecom", subClientId: "SC-3002", subClientName: "Maple Home Internet", action: "Create" },
   { id: "r9", clientId: "CL-1091", clientName: "Lakeshore Credit Union", subClientId: "SC-3101", subClientName: "Lakeshore Personal Loans", action: "Create" },
@@ -161,16 +161,16 @@ export const clientImportSummary = {
 };
 
 export const accountImportRecords: ImportRecord[] = [
-  { id: "a1", clientId: "paypal", clientName: "PayPal", subClientId: "", subClientName: "PayPal Loans", action: "Update", currentBalance: 1840, incomingBalance: 1615, note: "PP-10482" },
-  { id: "a2", clientId: "paypal", clientName: "PayPal", subClientId: "", subClientName: "PayPal Loans", action: "No Change", currentBalance: 920, incomingBalance: 920, note: "PP-10511" },
-  { id: "a3", clientId: "paypal", clientName: "PayPal", subClientId: "", subClientName: "PayPal Finance", action: "Create", currentBalance: null, incomingBalance: 2350, note: "PP-11903" },
-  { id: "a4", clientId: "paypal", clientName: "PayPal", subClientId: "", subClientName: "PayPal Finance", action: "Update", currentBalance: 3120, incomingBalance: 2870, note: "PP-10655" },
-  { id: "a5", clientId: "paypal", clientName: "PayPal", subClientId: "", subClientName: "PayPal Third Party", action: "Error", currentBalance: 640, incomingBalance: -40, note: "PP-10702" },
-  { id: "a6", clientId: "canadian-tire", clientName: "Canadian Tire", subClientId: "", subClientName: "Canadian Tire Triangle Cards", action: "Update", currentBalance: 1275, incomingBalance: 1180, note: "CT-55120" },
-  { id: "a7", clientId: "canadian-tire", clientName: "Canadian Tire", subClientId: "", subClientName: "Canadian Tire Triangle Cards", action: "Create", currentBalance: null, incomingBalance: 860, note: "CT-58841" },
-  { id: "a8", clientId: "canadian-tire", clientName: "Canadian Tire", subClientId: "", subClientName: "Canadian Tire Garden Club", action: "Error", currentBalance: null, incomingBalance: 410, note: "CT-58902" },
-  { id: "a9", clientId: "northstar-utilities", clientName: "Northstar Utilities", subClientId: "", subClientName: "Northstar Residential", action: "No Change", currentBalance: 515, incomingBalance: 515, note: "NS-30218" },
-  { id: "a10", clientId: "northstar-utilities", clientName: "Northstar Utilities", subClientId: "", subClientName: "Northstar Residential", action: "Update", currentBalance: 788, incomingBalance: 0, note: "NS-30244" },
+  { id: "a1", clientId: "client-x", clientName: "CLIENT X", subClientId: "", subClientName: "CLIENT X Loans", action: "Update", currentBalance: 1840, incomingBalance: 1615, note: "X-10482" },
+  { id: "a2", clientId: "client-x", clientName: "CLIENT X", subClientId: "", subClientName: "CLIENT X Loans", action: "No Change", currentBalance: 920, incomingBalance: 920, note: "X-10511" },
+  { id: "a3", clientId: "client-x", clientName: "CLIENT X", subClientId: "", subClientName: "CLIENT X Finance", action: "Create", currentBalance: null, incomingBalance: 2350, note: "X-11903" },
+  { id: "a4", clientId: "client-x", clientName: "CLIENT X", subClientId: "", subClientName: "CLIENT X Finance", action: "Update", currentBalance: 3120, incomingBalance: 2870, note: "X-10655" },
+  { id: "a5", clientId: "client-x", clientName: "CLIENT X", subClientId: "", subClientName: "CLIENT X Third Party", action: "Error", currentBalance: 640, incomingBalance: -40, note: "X-10702" },
+  { id: "a6", clientId: "client-y", clientName: "CLIENT Y", subClientId: "", subClientName: "CLIENT Y Cards", action: "Update", currentBalance: 1275, incomingBalance: 1180, note: "Y-55120" },
+  { id: "a7", clientId: "client-y", clientName: "CLIENT Y", subClientId: "", subClientName: "CLIENT Y Cards", action: "Create", currentBalance: null, incomingBalance: 860, note: "Y-58841" },
+  { id: "a8", clientId: "client-y", clientName: "CLIENT Y", subClientId: "", subClientName: "CLIENT Y Garden Club", action: "Error", currentBalance: null, incomingBalance: 410, note: "Y-58902" },
+  { id: "a9", clientId: "client-z", clientName: "CLIENT Z", subClientId: "", subClientName: "CLIENT Z Residential", action: "No Change", currentBalance: 515, incomingBalance: 515, note: "Z-30218" },
+  { id: "a10", clientId: "client-z", clientName: "CLIENT Z", subClientId: "", subClientName: "CLIENT Z Residential", action: "Update", currentBalance: 788, incomingBalance: 0, note: "Z-30244" },
 ];
 
 export const accountImportSummary = {
@@ -182,19 +182,19 @@ export const accountImportSummary = {
 };
 
 export const sampleClientErrors: ImportError[] = [
-  { recordId: "Row 214", client: "Canadian Tire", subClient: "Canadian Tire Auto Service", field: "Sub-Client ID", error: "Invalid identifier — Sub-Client IDs must follow the agreed format (e.g. SC-2101).", status: "Rejected" },
+  { recordId: "Row 214", client: "CLIENT Y", subClient: "CLIENT Y Auto Service", field: "Sub-Client ID", error: "Invalid identifier — Sub-Client IDs must follow the agreed format (e.g. SC-2101).", status: "Rejected" },
   { recordId: "Row 388", client: "Lakeshore Credit Union", subClient: "Lakeshore Lines of Credit", field: "Client ID", error: "Missing required field — every record needs a Client ID.", status: "Rejected" },
   { recordId: "Row 402", client: "Maple Telecom", subClient: "Maple Mobile", field: "Sub-Client ID", error: "Duplicate record — this Sub-Client appears more than once in the file.", status: "Skipped" },
   { recordId: "Row 517", client: "Harbour Insurance", subClient: "Harbour Auto", field: "Client ID", error: "Invalid relationship — this Sub-Client is already linked to a different Client.", status: "Rejected" },
-  { recordId: "Row 640", client: "PayPal", subClient: "PayPal Loans", field: "Client Name", error: "Invalid value — Client Name cannot be blank.", status: "Rejected" },
+  { recordId: "Row 640", client: "CLIENT X", subClient: "CLIENT X Loans", field: "Client Name", error: "Invalid value — Client Name cannot be blank.", status: "Rejected" },
 ];
 
 export const sampleAccountErrors: ImportError[] = [
-  { recordId: "PP-10702", client: "PayPal", subClient: "PayPal Third Party", field: "Outstanding Balance", error: "Invalid value — balance cannot be negative.", status: "Rejected" },
-  { recordId: "CT-58902", client: "Canadian Tire", subClient: "Canadian Tire Garden Club", field: "Sub-Client", error: "Unknown Sub-Client — this portfolio does not exist for Canadian Tire.", status: "Rejected" },
+  { recordId: "X-10702", client: "CLIENT X", subClient: "CLIENT X Third Party", field: "Outstanding Balance", error: "Invalid value — balance cannot be negative.", status: "Rejected" },
+  { recordId: "Y-58902", client: "CLIENT Y", subClient: "CLIENT Y Garden Club", field: "Sub-Client", error: "Unknown Sub-Client — this portfolio does not exist for CLIENT Y.", status: "Rejected" },
   { recordId: "ZX-00419", client: "Zenith Retail", subClient: "—", field: "Client", error: "Unknown Client — this client has not been set up in PayFlow.", status: "Rejected" },
-  { recordId: "NS-30290", client: "Northstar Utilities", subClient: "Northstar Commercial", field: "Mobile Number", error: "Missing required field — a contact number is needed for this account.", status: "Rejected" },
-  { recordId: "PP-10482", client: "PayPal", subClient: "PayPal Loans", field: "Account ID", error: "Duplicate record — this account appears twice in the file.", status: "Skipped" },
+  { recordId: "Z-30290", client: "CLIENT Z", subClient: "CLIENT Z Commercial", field: "Mobile Number", error: "Missing required field — a contact number is needed for this account.", status: "Rejected" },
+  { recordId: "X-10482", client: "CLIENT X", subClient: "CLIENT X Loans", field: "Account ID", error: "Duplicate record — this account appears twice in the file.", status: "Skipped" },
 ];
 
 const STORAGE_KEY = "payflow-import-runs";

@@ -426,7 +426,7 @@ export function PayFlowWorkflowNewPage() {
                 <TextInput
                   value={name}
                   onChange={setName}
-                  placeholder="e.g. PayPal Loans Early Reminder"
+                  placeholder="e.g. Loans Early Reminder"
                 />
               </Field>
               <Field label="Client">

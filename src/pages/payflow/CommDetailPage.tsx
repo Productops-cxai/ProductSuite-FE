@@ -2,7 +2,13 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError } from "../../api/client";
 import { getClientComplianceRules } from "../../api/compliance";
-import { getPayflowClient, getPayflowComm, resendPayflowCommunication } from "../../api/payflow";
+import {
+  getPayflowAccount,
+  getPayflowAccountEmailUnsubscribe,
+  getPayflowClient,
+  getPayflowComm,
+  resendPayflowCommunication,
+} from "../../api/payflow";
 import {
   complianceRulesIncludeUnsubscribe,
   governanceSelectionIncludesUnsubscribe,
@@ -157,6 +163,7 @@ export function PayFlowCommDetailPage() {
   const [resending, setResending] = useState(false);
   const [resendMsg, setResendMsg] = useState("");
   const [reloadTick, setReloadTick] = useState(0);
+  const [unsubscribed, setUnsubscribed] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [unsubscribeFooter, setUnsubscribeFooter] = useState<"loading" | "yes" | "no" | "unknown">(
     "loading",
@@ -220,6 +227,28 @@ export function PayFlowCommDetailPage() {
     };
   }, [comm]);
 
+  // The banner needs both: email consent is off now, and an unsubscribe is what recorded it.
+  const emailAccountId =
+    comm && comm.channel.toLowerCase() === "email" ? comm.account_id : undefined;
+  useEffect(() => {
+    setUnsubscribed(false);
+    if (emailAccountId == null) return;
+    let cancelled = false;
+    Promise.all([
+      getPayflowAccount(emailAccountId),
+      getPayflowAccountEmailUnsubscribe(emailAccountId),
+    ])
+      .then(([account, history]) => {
+        if (!cancelled) {
+          setUnsubscribed(account.email_consent === false && Boolean(history.last_unsubscribe));
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [emailAccountId]);
+
   if (loading) {
     return <p className="text-sm text-muted-foreground">Loading communication…</p>;
   }
@@ -250,12 +279,36 @@ export function PayFlowCommDetailPage() {
       ? "Not sent"
       : formatStamp(comm.sent_at || comm.created_at);
 
+  const from = displayedFrom(comm);
+  const failover = failoverCue(comm);
+  const failoverReason =
+    (comm.events || []).find((e) => /via failover/i.test(e.label || ""))?.detail || failover.detail;
+  const senderFacts =
+    comm.channel === "Email"
+      ? [
+          {
+            label: from.source === "profile" ? "From Email (client profile)" : "Actual From Email",
+            value: from.email || "—",
+          },
+          { label: "From Display Name", value: from.name || "—" },
+          ...(failover.active
+            ? [{ label: "Sender Identity", value: "Alternative sender · Sent via failover" }]
+            : comm.sender_identity_id != null && comm.from_failover === false
+              ? [{ label: "Sender Identity", value: "Primary sender" }]
+              : []),
+          ...(failover.active && failoverReason
+            ? [{ label: "Sender Selection Reason", value: failoverReason }]
+            : []),
+        ]
+      : [];
+
   const facts = [
     { label: "Client", value: comm.client_name || "—" },
     { label: "Customer", value: comm.customer_name || "—" },
     { label: "Account Reference", value: comm.account_reference || "—" },
     { label: "Collection Case", value: comm.case_status || "—" },
     { label: "Channel", value: comm.channel },
+    ...senderFacts,
     { label: "Recipient", value: comm.recipient || "—" },
     { label: "Purpose", value: comm.purpose },
     {
@@ -369,6 +422,15 @@ export function PayFlowCommDetailPage() {
         <p className="mb-4 text-[13px] text-muted-foreground">{resendMsg}</p>
       ) : null}
 
+      {unsubscribed ? (
+        <div className="mb-5 rounded-lg border border-destructive/30 bg-destructive/[0.06] px-4 py-3 text-[13px] text-foreground">
+          <StatusPill tone="danger">Unsubscribed</StatusPill>{" "}
+          This customer unsubscribed from {comm.client_name || "this Client"} email reminders. Future
+          eligible email reminders for this Client are suppressed; other channels and Clients are not
+          affected.
+        </div>
+      ) : null}
+
       {comm.review_id ? (
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning/10 px-4 py-3">
           <p className="text-[13px] text-foreground">
@@ -469,7 +531,11 @@ export function PayFlowCommDetailPage() {
               {comm.workflow_name ? (
                 <li className="px-4 py-2.5">
                   <Link
-                    to={`/payflow/workflows?client=${encodeURIComponent(comm.client_name || "")}`}
+                    to={
+                      comm.strategy_id
+                        ? `/payflow/workflows/${comm.strategy_id}`
+                        : `/payflow/workflows?client=${encodeURIComponent(comm.client_name || "")}`
+                    }
                     className="font-medium text-primary hover:underline"
                   >
                     View workflow · {comm.workflow_name}

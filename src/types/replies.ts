@@ -1,3 +1,49 @@
+/** What a customer email can be about. The API refuses any other value on Send. */
+export const REPLY_INTENTS = [
+  "Payment Plan Request",
+  "Partial Payment Request",
+  "Financial Hardship",
+  "Balance Dispute / Proof Request",
+  "Settlement Inquiry",
+  "Already Paid",
+  "Payment Failure / Technical Issue",
+  "Wrong Customer / Account",
+  "Stop Communication Request",
+  "Attorney Representation",
+  "General Inquiry",
+  "Other",
+] as const;
+
+export type ReplyIntent = (typeof REPLY_INTENTS)[number];
+export type SuggestedIntent = ReplyIntent | "Unclear";
+
+export interface ReplyIntentInfo {
+  status: "done" | "failed";
+  intent?: SuggestedIntent | null;
+  confidence?: number | null;
+  reason?: string | null;
+  other_intents: ReplyIntent[];
+}
+
+export interface AiDraftRequest {
+  note?: string;
+  previous_draft_id?: number;
+}
+
+export interface AiDraft {
+  id: number;
+  reference: string;
+  message_id: number;
+  intent?: ReplyIntentInfo | null;
+  subject: string;
+  body: string;
+  include_payment_link: boolean;
+  source: "ai" | "fallback";
+  note?: string | null;
+  regenerated_from_id?: number | null;
+  created_at: string;
+}
+
 export interface Acknowledgment {
   status: string;
   label: string;
@@ -29,6 +75,8 @@ export interface ConversationRow {
   status: string;
   acknowledgment: Acknowledgment;
   channel: string;
+  /** What the AI read the latest customer email as. Null until it has read it. */
+  intent?: SuggestedIntent | null;
 }
 
 export interface ConversationList {
@@ -97,6 +145,8 @@ export interface AllowedActions {
   associate: boolean;
   view_history: boolean;
   view_audit: boolean;
+  ai_draft: boolean;
+  correct_intent: boolean;
 }
 
 export interface ConversationDetail extends ConversationRow {
@@ -106,7 +156,6 @@ export interface ConversationDetail extends ConversationRow {
   closed_at?: string | null;
   reopened_at?: string | null;
   reopened_by?: string | null;
-  intent?: string | null;
   account: ConversationAccount;
   workflow: ConversationWorkflow;
   hold?: ConversationHold | null;
@@ -141,6 +190,8 @@ export interface TrailItem {
   sender_differs?: boolean;
   response_minutes?: number | null;
   attachments: AttachmentInfo[];
+  /** Customer emails only. Null until the AI has read it. */
+  intent?: ReplyIntentInfo | null;
 }
 
 export interface Trail {
@@ -178,6 +229,7 @@ export interface DraftResponse {
   attachments: AttachmentInfo[];
   based_on_version?: number | null;
   updated_at?: string | null;
+  ai_draft_id?: number | null;
 }
 
 export interface ReplyResult {
@@ -290,7 +342,7 @@ export interface AccountCustomerReplies {
   latest_received_at?: string | null;
   status?: string | null;
   acknowledgment?: Acknowledgment | null;
-  intent?: string | null;
+  intent?: SuggestedIntent | null;
 }
 
 export interface AccountWorkflowHold {

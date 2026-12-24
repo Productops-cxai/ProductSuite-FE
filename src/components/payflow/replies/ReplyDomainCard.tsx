@@ -8,13 +8,15 @@ import {
 } from "../../../api/replies";
 import { usePayFlowAccess } from "../../../context/PayFlowAccessContext";
 import { Btn, Field, StatusPill, TextInput } from "../lovable/payflow-ui";
-import { fmtDateTime } from "./reply-format";
+import { fmtDateTime, replyErrorText } from "./reply-format";
 import type { ReplyDomain, ReplyDomainHistoryItem } from "../../../types/replies";
 import type { Tone } from "../lovable/payflow-ui";
 
 const TEST_WINDOW_MS = 15 * 60 * 1000;
 const MX_WARNING =
   "Add this MX record to the designated reply subdomain only. Do not modify the MX records of your main company domain, as this may disrupt existing email services.";
+
+const NOT_SET_UP: ReplyDomain = { status: "not_set_up", warning: "" };
 
 const STATUS_LABEL: Record<string, string> = {
   not_set_up: "Not Set Up",
@@ -36,21 +38,26 @@ function statusTone(status: string): Tone {
   return "warning";
 }
 
-export function ReplyDomainCard({ clientId }: { clientId: number }) {
+/** Without a saved client (Add Client) the card shows its starting state. */
+export function ReplyDomainCard({ clientId }: { clientId?: number | null }) {
   const { hasClientPermission } = usePayFlowAccess();
-  const canManage = hasClientPermission("edit_client", clientId);
-  const [domain, setDomain] = useState<ReplyDomain | null>(null);
+  const canManage = clientId != null && hasClientPermission("edit_client", clientId);
+  const [loaded, setDomain] = useState<ReplyDomain | null>(null);
+  const domain = loaded ?? (clientId == null ? NOT_SET_UP : null);
   const [history, setHistory] = useState<ReplyDomainHistoryItem[]>([]);
   const [showHistory, setShowHistory] = useState(false);
   const [hidden, setHidden] = useState(false);
   const [publicKey, setPublicKey] = useState("");
-  const [showKey, setShowKey] = useState(false);
+  const [keyOpen, setKeyOpen] = useState(false);
+  const [keyError, setKeyError] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState("");
   const [progress, setProgress] = useState(0);
 
-  async function load() {
+  /** `keepError`: reload after a failed action without wiping its message. */
+  async function load(keepError = false) {
+    if (clientId == null) return;
     try {
       const next = await getClientReplyDomain(clientId);
       if (next.status === "not_applicable") {
@@ -59,14 +66,14 @@ export function ReplyDomainCard({ clientId }: { clientId: number }) {
       }
       setDomain(next);
       setHidden(false);
-      setError("");
+      if (!keepError) setError("");
     } catch (err) {
       const parsed = asReplyError(err);
       if (parsed?.code === "third_party_client" || parsed?.code === "not_applicable") {
         setHidden(true);
         return;
       }
-      setError(parsed?.message || "Could not load the reply domain.");
+      if (!keepError) setError(replyErrorText(err, "Could not load the reply domain."));
     }
   }
 
@@ -76,7 +83,7 @@ export function ReplyDomainCard({ clientId }: { clientId: number }) {
   }, [clientId]);
 
   useEffect(() => {
-    if (!canManage) {
+    if (!canManage || clientId == null) {
       setHistory([]);
       return;
     }
@@ -123,28 +130,41 @@ export function ReplyDomainCard({ clientId }: { clientId: number }) {
   }, [domain?.status, domain?.test_started_at]);
 
   async function setup() {
+    if (clientId == null) return;
     setBusy(true);
     setError("");
+    setKeyError("");
     try {
       setDomain(await setupClientReplyDomain(clientId, showKey ? publicKey.trim() : undefined));
-      setShowKey(false);
+      setKeyOpen(false);
       setPublicKey("");
     } catch (err) {
       const parsed = asReplyError(err);
-      setError(parsed?.message || "Could not set up the reply domain.");
-      if (parsed?.code === "sendgrid_permission_missing") setShowKey(true);
+      if (parsed?.code === "third_party_client") {
+        setHidden(true);
+        return;
+      }
+      if (parsed?.code === "sendgrid_permission_missing" || parsed?.code === "invalid_public_key") {
+        setKeyOpen(true);
+        setKeyError(parsed.message);
+      } else {
+        setError(replyErrorText(err, "Could not set up the reply domain."));
+      }
+      await load(true);
     } finally {
       setBusy(false);
     }
   }
 
   async function test() {
+    if (clientId == null) return;
     setBusy(true);
     setError("");
     try {
       setDomain(await testClientReplyDomain(clientId));
     } catch (err) {
-      setError(asReplyError(err)?.message || "Could not send the test email.");
+      setError(replyErrorText(err, "Could not send the test email."));
+      await load(true);
     } finally {
       setBusy(false);
     }
@@ -167,7 +187,8 @@ export function ReplyDomainCard({ clientId }: { clientId: number }) {
   const dedicatedActive = Boolean(domain.hostname && domain.active_hostname && domain.hostname === domain.active_hostname);
   const testing = domain.status === "testing";
   const retrySetup = domain.failed_stage === "setup";
-  const extraWarning = domain.warning && !/mx record/i.test(domain.warning) ? domain.warning : "";
+  const showKey =
+    keyOpen || (domain.status === "failed" && domain.error_code === "sendgrid_permission_missing");
 
   return (
     <div className="rounded-lg border border-border bg-card p-4 lg:col-span-2" id="reply-domain">
@@ -186,14 +207,15 @@ export function ReplyDomainCard({ clientId }: { clientId: number }) {
       <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-2 text-[12px] sm:grid-cols-2">
         <div>
           <dt className="text-muted-foreground">Reply Domain (generated, read-only)</dt>
-          <dd className="font-mono">{domain.hostname || "Available after Set Up"}</dd>
+          <dd className="font-mono">{domain.hostname || "Available once the primary sender's domain is verified"}</dd>
         </div>
         <div>
           <dt className="text-muted-foreground">Currently Active Reply Domain</dt>
           <dd className="font-mono">
-            {domain.active_hostname || "—"}{" "}
+            {domain.active_hostname ? `${domain.active_hostname} ` : ""}
             <span className="font-sans text-muted-foreground">
-              · {dedicatedActive ? "Client domain" : "PayFlow default"}
+              {domain.active_hostname ? "· " : ""}
+              {dedicatedActive ? "Client domain" : "PayFlow default"}
             </span>
           </dd>
         </div>
@@ -229,7 +251,7 @@ export function ReplyDomainCard({ clientId }: { clientId: number }) {
           </p>
         ) : null}
 
-        {domain.mx ? (
+        {domain.mx && domain.status !== "not_set_up" ? (
           <>
             <div className="overflow-x-auto rounded-md border border-border">
               <table className="w-full min-w-[520px] text-[12px]">
@@ -270,8 +292,12 @@ export function ReplyDomainCard({ clientId }: { clientId: number }) {
                 </tbody>
               </table>
             </div>
-            <p className="rounded-md border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-[12px]">{MX_WARNING}</p>
-            {extraWarning ? <p className="text-[12px] text-muted-foreground">{extraWarning}</p> : null}
+            <div className="rounded-md border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-[12px]">
+              <p>{MX_WARNING}</p>
+              {domain.warning && domain.warning !== MX_WARNING ? (
+                <p className="mt-1 text-[11px] text-muted-foreground">{domain.warning}</p>
+              ) : null}
+            </div>
             <ol className="list-decimal space-y-0.5 pl-4 text-[11px] leading-relaxed text-muted-foreground">
               <li>Sign in to the Client&apos;s DNS management provider.</li>
               <li>Add a new MX record for the reply subdomain using the Host, Value and Priority above.</li>
@@ -301,11 +327,16 @@ export function ReplyDomainCard({ clientId }: { clientId: number }) {
       </div>
 
       {error ? <p className="mt-2 text-[12px] text-destructive">{error}</p> : null}
-      {showKey ? (
+      {showKey && canManage ? (
         <div className="mt-3 max-w-md">
           <Field label="Public key" hint="Paste the SendGrid webhook public key, then set up again.">
             <TextInput value={publicKey} onChange={setPublicKey} />
           </Field>
+          {keyError ? (
+            <p role="alert" className="mt-1 text-[12px] text-destructive">
+              {keyError}
+            </p>
+          ) : null}
         </div>
       ) : null}
 
@@ -321,7 +352,7 @@ export function ReplyDomainCard({ clientId }: { clientId: number }) {
               {testing ? "Testing…" : domain.status === "verified" ? "Test Again" : "Test"}
             </Btn>
           ) : null}
-          {domain.status === "failed" ? (
+          {domain.status === "failed" && !showKey ? (
             <Btn variant="primary" disabled={busy} onClick={() => void (retrySetup ? setup() : test())}>
               {busy ? "Working…" : "Retry"}
             </Btn>
@@ -329,7 +360,9 @@ export function ReplyDomainCard({ clientId }: { clientId: number }) {
         </div>
       ) : (
         <p className="mt-3 border-t border-border pt-3 text-[12px] text-muted-foreground">
-          Reply domain setup, test and retry are available only to users who can manage this client&apos;s sender settings.
+          {clientId == null
+            ? "Connect SendGrid, then add and verify a sender email. Set Up is available after that."
+            : "Reply domain setup, test and retry are available only to users who can manage this client's sender settings."}
         </p>
       )}
 
