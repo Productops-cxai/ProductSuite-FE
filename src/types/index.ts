@@ -402,6 +402,31 @@ export interface PayflowUser {
   organization_id?: number;
   organization_name?: string | null;
   activation_link?: string | null;
+  /** Newest first. User detail only. */
+  access_history?: PayflowAccessHistoryItem[];
+}
+
+export interface PayflowAccessHistoryItem {
+  at: string;
+  event: string;
+  by: string;
+}
+
+export interface PayflowSenderHistoryItem {
+  at: string;
+  user: string;
+  action: string;
+  previous?: string | null;
+  next?: string | null;
+}
+
+/** Steps written by PayFlow AI for a workflow that is not saved yet. */
+export interface PayflowSuggestedSteps {
+  name: string;
+  summary?: string | null;
+  entry_node_id: string;
+  steps: PayflowStrategyStep[];
+  reasoning: { label: string; value: string }[];
 }
 
 export interface PayflowUsersListResponse {
@@ -1638,6 +1663,8 @@ export interface PayflowCommunicationsListResponse {
   purposes: string[];
   workflows: string[];
   drop_off_segments: string[];
+  /** From addresses in this scope, for the Sender filter. */
+  senders?: string[];
   total?: number;
   limit?: number;
   offset?: number;
@@ -1988,6 +2015,13 @@ export interface PayflowDashboardKpi {
   hint?: string | null;
   tone: "neutral" | "primary" | string;
   href?: string | null;
+  /** Null when there is no previous period to compare with. */
+  trend?: {
+    direction: "up" | "down" | "flat";
+    percent: number;
+    previous: number;
+    text: string;
+  } | null;
 }
 
 export interface PayflowDashboardAttention {
@@ -2067,6 +2101,7 @@ export interface PayflowDashboardResponse {
     workflow?: string | null;
   };
   clients: PayflowDashboardClientOption[];
+  portfolios?: { id: number; name: string; client_id: number }[];
   channels: string[];
   workflows: string[];
   kpis: PayflowDashboardKpi[];
@@ -2212,6 +2247,16 @@ export interface ComplianceApiListResponse {
   total: number;
   limit: number;
   offset: number;
+  /** Every rule in scope, whatever the filters. */
+  summary?: ComplianceRulesSummary;
+}
+
+export interface ComplianceRulesSummary {
+  total: number;
+  active: number;
+  regions_covered: number;
+  requiring_review: number;
+  clients_affected: number;
 }
 
 export interface ComplianceRuleTypeOption {

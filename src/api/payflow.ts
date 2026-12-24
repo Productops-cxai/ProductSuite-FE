@@ -60,6 +60,8 @@ import type {
   PayflowAccountWorkflowExecutionResponse,
   PayflowWorkflowRun,
   PayflowWorkflowWorkerLogsResponse,
+  PayflowSenderHistoryItem,
+  PayflowSuggestedSteps,
 } from "../types";
 
 export function getPayflowAccessContext() {
@@ -301,6 +303,13 @@ export async function removePayflowClientLogo(clientId: number) {
   );
   invalidateCache("payflow:");
   return client;
+}
+
+/** SendGrid and sender changes of a client, newest first. Needs `edit_client`. */
+export function getClientSenderHistory(clientId: number) {
+  return apiRequest<{ items: PayflowSenderHistoryItem[] }>(
+    `/payflow/clients/${clientId}/sender-history`,
+  );
 }
 
 export function getClientEmailProvider(clientId: number) {
@@ -579,9 +588,14 @@ export async function deletePayflowRole(roleId: number) {
   return res;
 }
 
+/** Repeats the parameter: ?portfolio_ids=1&portfolio_ids=2 */
+function appendIds(q: URLSearchParams, key: string, ids?: number[]) {
+  for (const id of ids || []) q.append(key, String(id));
+}
+
 export function listPayflowAccounts(params?: {
   client_id?: number;
-  portfolio_id?: number;
+  portfolio_ids?: number[];
   status?: string;
   workflow?: string;
   human_review?: string;
@@ -591,7 +605,7 @@ export function listPayflowAccounts(params?: {
 }) {
   const q = new URLSearchParams();
   if (params?.client_id != null) q.set("client_id", String(params.client_id));
-  if (params?.portfolio_id != null) q.set("portfolio_id", String(params.portfolio_id));
+  appendIds(q, "portfolio_ids", params?.portfolio_ids);
   if (params?.status) q.set("status", params.status);
   if (params?.workflow) q.set("workflow", params.workflow);
   if (params?.human_review) q.set("human_review", params.human_review);
@@ -805,6 +819,7 @@ export async function testPayflowIntegration(integrationId: string) {
 
 export function listPayflowReviews(params?: {
   client_id?: number;
+  portfolio_ids?: number[];
   account_id?: number;
   status?: string;
   priority?: string;
@@ -820,6 +835,7 @@ export function listPayflowReviews(params?: {
 }) {
   const q = new URLSearchParams();
   if (params?.client_id != null) q.set("client_id", String(params.client_id));
+  appendIds(q, "portfolio_ids", params?.portfolio_ids);
   if (params?.account_id != null) q.set("account_id", String(params.account_id));
   if (params?.status) q.set("status", params.status);
   if (params?.priority) q.set("priority", params.priority);
@@ -985,6 +1001,19 @@ export function listPayflowWorkflows(params?: {
 
 export function getPayflowWorkflow(strategyId: number) {
   return apiRequest<PayflowStrategy>(`/payflow/workflows/${strategyId}`);
+}
+
+/** Steps from PayFlow AI for a workflow that is not saved yet. Nothing is stored. */
+export function suggestPayflowWorkflowSteps(payload: {
+  client_id: number;
+  portfolio_id?: number | null;
+  prompt: string;
+  segment?: Record<string, string>;
+}) {
+  return apiRequest<PayflowSuggestedSteps>("/payflow/workflows/suggest-steps", {
+    method: "POST",
+    body: payload,
+  });
 }
 
 /** Same shape as strategy steps from the API / canvas builders. */
@@ -1269,7 +1298,7 @@ export function reassessWorkflowRun(runId: number) {
 
 export interface PayflowCommListParams {
   client_id?: number;
-  portfolio_id?: number;
+  portfolio_ids?: number[];
   account_id?: number;
   status?: string;
   channel?: string;
@@ -1277,6 +1306,7 @@ export interface PayflowCommListParams {
   workflow?: string;
   search?: string;
   recipient_email?: string;
+  sender_email?: string;
   date_from?: string;
   date_to?: string;
   limit?: number;
@@ -1286,7 +1316,7 @@ export interface PayflowCommListParams {
 function commListQuery(params?: PayflowCommListParams, format?: "json" | "html") {
   const q = new URLSearchParams();
   if (params?.client_id != null) q.set("client_id", String(params.client_id));
-  if (params?.portfolio_id != null) q.set("portfolio_id", String(params.portfolio_id));
+  appendIds(q, "portfolio_ids", params?.portfolio_ids);
   if (params?.account_id != null) q.set("account_id", String(params.account_id));
   if (params?.status) q.set("status", params.status);
   if (params?.channel) q.set("channel", params.channel);
@@ -1294,6 +1324,7 @@ function commListQuery(params?: PayflowCommListParams, format?: "json" | "html")
   if (params?.workflow) q.set("workflow", params.workflow);
   if (params?.search) q.set("search", params.search);
   if (params?.recipient_email) q.set("recipient_email", params.recipient_email);
+  if (params?.sender_email) q.set("sender_email", params.sender_email);
   if (params?.date_from) q.set("date_from", params.date_from);
   if (params?.date_to) q.set("date_to", params.date_to);
   if (format) q.set("format", format);
@@ -1434,6 +1465,7 @@ export function resolvePayflowOperationalException(
 export function getPayflowDashboard(params?: {
   date_range?: string;
   client_id?: number;
+  portfolio_ids?: number[];
   channel?: string;
   workflow?: string;
   /** YYYY-MM-DD. Sent only with date_range=custom. */
@@ -1444,6 +1476,7 @@ export function getPayflowDashboard(params?: {
   const q = new URLSearchParams();
   if (params?.date_range) q.set("date_range", params.date_range);
   if (params?.client_id != null) q.set("client_id", String(params.client_id));
+  appendIds(q, "portfolio_ids", params?.portfolio_ids);
   if (params?.channel) q.set("channel", params.channel);
   if (params?.workflow) q.set("workflow", params.workflow);
   if (params?.date_from) q.set("date_from", params.date_from);

@@ -10,6 +10,7 @@ import {
   Btn,
   DataTable,
   FilterBar,
+  FilterMultiSelect,
   FilterSelect,
   PageHeader,
   SearchInput,
@@ -22,6 +23,7 @@ import { Pagination } from "../../components/ui/Pagination";
 import { usePayFlowAccess } from "../../context/PayFlowAccessContext";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { useOffsetPagination } from "../../hooks/useOffsetPagination";
+import { portfolioIdsByName, subClientNames } from "../../lib/sub-clients";
 import type {
   PayflowAccount,
   PayflowAccountsIntake,
@@ -79,7 +81,7 @@ export function PayFlowCasesPage() {
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [clientFilter, setClientFilter] = useState("All Clients");
-  const [subClient, setSubClient] = useState("All Sub-Clients");
+  const [subClients, setSubClients] = useState<string[]>([]);
   const [status, setStatus] = useState(searchParams.get("status") || "All Statuses");
   const [workflow, setWorkflow] = useState("All Workflows");
   const [humanReview, setHumanReview] = useState("All");
@@ -87,7 +89,7 @@ export function PayFlowCasesPage() {
   const filterKey = [
     debouncedSearch,
     clientFilter,
-    subClient,
+    subClients.join(","),
     status,
     workflow,
     humanReview,
@@ -141,14 +143,9 @@ export function PayFlowCasesPage() {
     };
   }, [selectedClientId]);
 
-  const selectedPortfolioId = useMemo(() => {
-    if (subClient === "All Sub-Clients") return undefined;
-    return portfolios.find((p) => p.name === subClient)?.id;
-  }, [subClient, portfolios]);
-
-  const subClientOptions = useMemo(
-    () => ["All Sub-Clients", ...portfolios.map((p) => p.name)],
-    [portfolios],
+  const portfolioIds = useMemo(
+    () => portfolioIdsByName(portfolios, subClients),
+    [portfolios, subClients],
   );
 
   useEffect(() => {
@@ -157,7 +154,7 @@ export function PayFlowCasesPage() {
     setError("");
     listPayflowAccounts({
       client_id: selectedClientId,
-      portfolio_id: selectedPortfolioId,
+      portfolio_ids: portfolioIds,
       status: status !== "All Statuses" ? status : undefined,
       workflow: workflow !== "All Workflows" ? workflow : undefined,
       human_review: humanReview !== "All" ? humanReview : undefined,
@@ -188,7 +185,7 @@ export function PayFlowCasesPage() {
     };
   }, [
     selectedClientId,
-    selectedPortfolioId,
+    portfolioIds,
     status,
     workflow,
     humanReview,
@@ -249,16 +246,17 @@ export function PayFlowCasesPage() {
           value={clientFilter}
           onChange={(v) => {
             setClientFilter(v);
-            setSubClient("All Sub-Clients");
+            setSubClients([]);
           }}
           options={["All Clients", ...clients.map((c) => c.name)]}
         />
         {selectedClientId != null ? (
-          <FilterSelect
+          <FilterMultiSelect
             label="Sub-Client"
-            value={subClient}
-            onChange={setSubClient}
-            options={subClientOptions}
+            allLabel="All Sub-Clients"
+            selected={subClients}
+            onChange={setSubClients}
+            options={subClientNames(portfolios)}
           />
         ) : null}
         <FilterSelect

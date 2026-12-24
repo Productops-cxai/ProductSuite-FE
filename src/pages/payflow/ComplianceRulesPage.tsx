@@ -26,7 +26,7 @@ import { Modal } from "../../components/ui/Modal";
 import { Pagination } from "../../components/ui/Pagination";
 import { usePayFlowAccess } from "../../context/PayFlowAccessContext";
 import { useIsMobile } from "../../hooks/useIsMobile";
-import type { ComplianceApiRule } from "../../types";
+import type { ComplianceApiRule, ComplianceRulesSummary } from "../../types";
 
 const PAGE_SIZE = 10;
 const ALL = "All";
@@ -38,24 +38,6 @@ function withAll(label: string, values: string[]) {
 function ruleStatusTone(status: string) {
   if (status === "Pending Approval") return "warning" as const;
   return complianceStatusTone(status);
-}
-
-async function loadRuleSummary() {
-  const first = await listComplianceRules({ limit: 200, offset: 0, sort: "country", order: "asc" });
-  const rules = [...first.rules];
-  let offset = first.rules.length;
-  while (offset < first.total) {
-    const next = await listComplianceRules({ limit: 200, offset, sort: "country", order: "asc" });
-    rules.push(...next.rules);
-    if (next.rules.length === 0) break;
-    offset += next.rules.length;
-  }
-  return {
-    total: first.total,
-    active: rules.filter((rule) => rule.status === "Active").length,
-    needs_review: rules.filter((rule) => rule.status === "Pending Approval").length,
-    countries: new Set(rules.map((rule) => rule.country).filter(Boolean)).size,
-  };
 }
 
 function RuleStatusText({ status }: { status: string }) {
@@ -104,12 +86,7 @@ export function PayFlowComplianceRulesPage() {
   const canCreate = hasPermission("modify_governance");
   const [rules, setRules] = useState<ComplianceApiRule[]>([]);
   const [total, setTotal] = useState(0);
-  const [summary, setSummary] = useState<{
-    total: number;
-    active: number;
-    needs_review: number;
-    countries: number;
-  } | null>(null);
+  const [summary, setSummary] = useState<ComplianceRulesSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -170,9 +147,9 @@ export function PayFlowComplianceRulesPage() {
 
   useEffect(() => {
     let cancelled = false;
-    loadRuleSummary()
-      .then((next) => {
-        if (!cancelled) setSummary(next);
+    listComplianceRules({ limit: 1 })
+      .then((res) => {
+        if (!cancelled) setSummary(res.summary ?? null);
       })
       .catch(() => {
         if (!cancelled) setSummary(null);
@@ -387,9 +364,9 @@ export function PayFlowComplianceRulesPage() {
       >
         <KpiCard variant="flat" label="Total compliance rules" value={summary ? String(summary.total) : "—"} />
         <KpiCard variant="flat" label="Active rules" value={summary ? String(summary.active) : "—"} />
-        <KpiCard variant="flat" label="Countries / regions covered" value={summary ? String(summary.countries) : "—"} />
-        <KpiCard variant="flat" label="Rules requiring review" value={summary ? String(summary.needs_review) : "—"} />
-        <KpiCard variant="flat" label="Clients affected" value="—" />
+        <KpiCard variant="flat" label="Countries / regions covered" value={summary ? String(summary.regions_covered) : "—"} />
+        <KpiCard variant="flat" label="Rules requiring review" value={summary ? String(summary.requiring_review) : "—"} />
+        <KpiCard variant="flat" label="Clients affected" value={summary ? String(summary.clients_affected) : "—"} />
       </KpiGrid>
 
       <div className="mb-4 space-y-2.5">
@@ -525,7 +502,7 @@ export function PayFlowComplianceRulesPage() {
                 "Country",
                 "Region / state",
                 "Region / city",
-                "Portal code",
+                "Postal code",
                 "Channel",
                 "Enforcement",
                 "Status",

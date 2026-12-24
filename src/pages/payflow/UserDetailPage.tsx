@@ -31,6 +31,18 @@ function statusTone(status: string) {
   return "neutral" as const;
 }
 
+function formatStamp(value: string) {
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  return d.toLocaleString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 function roleRank(scope?: string | null, code?: string | null): number {
   if (scope === "platform_wide" || code === "operations_admin") return 2;
   return 1;
@@ -71,6 +83,14 @@ export function PayFlowUserDetailPage() {
         setUser(null);
       })
       .finally(() => setLoading(false));
+  };
+
+  /** The answer of a change has no history: show it at once, then read the history again. */
+  const showUpdated = (updated: PayflowUser) => {
+    setUser((current) => ({ ...updated, access_history: current?.access_history }));
+    getPayflowUser(updated.id)
+      .then((fresh) => setUser((current) => (current?.id === fresh.id ? fresh : current)))
+      .catch(() => undefined);
   };
 
   useEffect(() => {
@@ -136,7 +156,7 @@ export function PayFlowUserDetailPage() {
                   setMessage(null);
                   deactivatePayflowUser(user.id)
                     .then((updated) => {
-                      setUser(updated);
+                      showUpdated(updated);
                       setMessage("User deactivated. PayFlow access is blocked; configuration is preserved.");
                     })
                     .catch((err: unknown) =>
@@ -157,7 +177,7 @@ export function PayFlowUserDetailPage() {
                   setMessage(null);
                   reactivatePayflowUser(user.id)
                     .then((updated) => {
-                      setUser(updated);
+                      showUpdated(updated);
                       setMessage(
                         updated.status === "invited"
                           ? "User reactivated as Invitation Pending so they can set a password."
@@ -217,7 +237,7 @@ export function PayFlowUserDetailPage() {
               roleOptions={roleOptions}
               onCancel={() => setEditing(false)}
               onSaved={(updated) => {
-                setUser(updated);
+                showUpdated(updated);
                 setEditing(false);
                 setMessage("User updated");
               }}
@@ -252,6 +272,21 @@ export function PayFlowUserDetailPage() {
               </p>
             </Panel>
           ) : null}
+          <Panel title="Access History" description="Recent assignment and permission changes">
+            {user.access_history?.length ? (
+              <ol className="space-y-2.5">
+                {user.access_history.map((h, i) => (
+                  <li key={`${h.at}-${i}`} className="flex flex-wrap items-baseline gap-2">
+                    <span className="tabular text-[12px] text-slate-500">{formatStamp(h.at)}</span>
+                    <span className="text-[13px] text-slate-900 dark:text-slate-100">{h.event}</span>
+                    <span className="text-[11px] text-slate-500">by {h.by}</span>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="text-[13px] text-slate-500">No access changes recorded yet.</p>
+            )}
+          </Panel>
         </div>
 
         <Panel title="Profile">
@@ -261,6 +296,7 @@ export function PayFlowUserDetailPage() {
             <Row label="Role" value={user.role_name} />
             <Row label="Access Scope" value={isSupervisor ? "Client-scoped" : "Platform-wide"} />
             <Row label="Status" value={user.status_label} />
+            <Row label="Last Active" value={user.last_active || "—"} />
             <Row label="Permission Profile" value={user.permission_profile} />
             <Row label="Assigned Clients" value={user.assigned_clients.join(", ") || "—"} />
           </dl>
