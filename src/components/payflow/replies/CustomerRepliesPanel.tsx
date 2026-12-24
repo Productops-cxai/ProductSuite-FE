@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { listPayflowClientPortfolios, listPayflowClients } from "../../../api/payflow";
 import {
+  asReplyError,
   associateUnmatchedEmail,
   conversationSummary,
   getUnmatchedEmail,
@@ -25,7 +26,9 @@ import {
   Td,
   Tr,
 } from "../lovable/payflow-ui";
-import { ackMinutesLeft, ackText, ackTone, conversationStatusTone, fmtDateTime } from "./reply-format";
+import { EmailAttachments, EmailContent } from "./EmailContent";
+import { IntentBadge } from "./ReplyIntent";
+import { ackMinutesLeft, ackText, ackTone, conversationStatusTone, fmtDateTime, replyErrorText } from "./reply-format";
 import type {
   CandidateAccount,
   ConversationRow,
@@ -38,19 +41,13 @@ import type { PayflowClient, PayflowPortfolio } from "../../../types";
 
 const PAGE_SIZE = 20;
 
-const EMPTY_SUMMARY: ConversationSummary = {
-  total: 0,
-  awaiting_agent_reply: 0,
-  agent_replied: 0,
-  closed: 0,
-  unread: 0,
-  unmatched: 0,
-  server_time: new Date().toISOString(),
-};
-
 export function CustomerRepliesPanel() {
-  const [q, setQ] = useState("");
-  const [debouncedQ, setDebouncedQ] = useState("");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlQ = (searchParams.get("q") || "").trim();
+  const [q, setQ] = useState(urlQ);
+  const [debouncedQ, setDebouncedQ] = useState(urlQ);
+  /** The search this screen last put in the address, to tell it from a link that was followed. */
+  const ownQ = useRef(urlQ);
   const [clientId, setClientId] = useState<number | "all">("all");
   const [portfolioId, setPortfolioId] = useState<number | "all">("all");
   const [status, setStatus] = useState("All Statuses");
@@ -63,11 +60,14 @@ export function CustomerRepliesPanel() {
   const [portfolios, setPortfolios] = useState<PayflowPortfolio[]>([]);
   const [rows, setRows] = useState<ConversationRow[]>([]);
   const [total, setTotal] = useState(0);
-  const [summary, setSummary] = useState<ConversationSummary>(EMPTY_SUMMARY);
+  const [summary, setSummary] = useState<ConversationSummary | null>(null);
   const [unmatched, setUnmatched] = useState<UnmatchedRow[]>([]);
   const [unmatchedTotal, setUnmatchedTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [noAccess, setNoAccess] = useState(false);
+  const [linkNotice, setLinkNotice] = useState("");
+  const [reloadTick, setReloadTick] = useState(0);
   const [linking, setLinking] = useState<UnmatchedRow | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
@@ -80,6 +80,28 @@ export function CustomerRepliesPanel() {
     const t = window.setTimeout(() => setDebouncedQ(q.trim()), 300);
     return () => window.clearTimeout(t);
   }, [q]);
+
+  useEffect(() => {
+    if (urlQ === ownQ.current) return;
+    ownQ.current = urlQ;
+    setQ(urlQ);
+    setDebouncedQ(urlQ);
+  }, [urlQ]);
+
+  useEffect(() => {
+    if (debouncedQ === ownQ.current) return;
+    ownQ.current = debouncedQ;
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (debouncedQ) next.set("q", debouncedQ);
+        else next.delete("q");
+        return next;
+      },
+      { replace: true },
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedQ]);
 
   useEffect(() => {
     listPayflowClients({})
@@ -124,23 +146,23 @@ export function CustomerRepliesPanel() {
 
   useEffect(() => {
     let cancelled = false;
+    const failed = (err: unknown, fallback: string) => {
+      if (cancelled) return;
+      setNoAccess(asReplyError(err)?.status === 403);
+      setError(replyErrorText(err, fallback));
+    };
     const load = () => {
       if (view === "unmatched") {
-        listUnmatchedEmails({
-          q: debouncedQ || undefined,
-          client_id: clientId === "all" ? undefined : clientId,
-          page,
-          page_size: PAGE_SIZE,
-        })
+        // The filters are not on screen here, so they do not count.
+        listUnmatchedEmails({ page, page_size: PAGE_SIZE })
           .then((res) => {
             if (cancelled) return;
             setUnmatched(res.items || []);
             setUnmatchedTotal(res.total || 0);
             setError("");
+            setNoAccess(false);
           })
-          .catch((err: unknown) => {
-            if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load unmatched replies");
-          })
+          .catch((err: unknown) => failed(err, "Failed to load unmatched replies"))
           .finally(() => {
             if (!cancelled) setLoading(false);
           });
@@ -148,7 +170,8 @@ export function CustomerRepliesPanel() {
       }
       Promise.all([
         listConversations({ ...filters, page, page_size: PAGE_SIZE }),
-        conversationSummary(filters),
+        // The cards count every conversation of this user, whatever the filters show.
+        conversationSummary(),
       ])
         .then(([list, sum]) => {
           if (cancelled) return;
@@ -157,10 +180,9 @@ export function CustomerRepliesPanel() {
           setSummary(sum);
           setNow(Date.now());
           setError("");
+          setNoAccess(false);
         })
-        .catch((err: unknown) => {
-          if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load customer replies");
-        })
+        .catch((err: unknown) => failed(err, "Failed to load customer replies"))
         .finally(() => {
           if (!cancelled) setLoading(false);
         });
@@ -174,7 +196,7 @@ export function CustomerRepliesPanel() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [filters, page, view, debouncedQ, clientId]);
+  }, [filters, page, view, reloadTick]);
 
   const filtered =
     Boolean(debouncedQ) ||
@@ -202,13 +224,25 @@ export function CustomerRepliesPanel() {
   const portfolioValue =
     portfolioId === "all" ? "All Sub-Clients" : portfolios.find((p) => p.id === portfolioId)?.name || "All Sub-Clients";
 
+  const count = (value?: number) => (value == null ? "—" : String(value));
+  const unmatchedCount = view === "unmatched" ? unmatchedTotal : summary?.unmatched;
+
+  if (noAccess) {
+    return (
+      <EmptyState
+        title="No access"
+        description="You do not have permission to view customer replies. Ask an Operations Admin if you need it."
+      />
+    );
+  }
+
   return (
     <>
       <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard label="Total Conversations" value={String(summary.total)} />
-        <KpiCard label="Awaiting Agent Reply" value={String(summary.awaiting_agent_reply)} tone="primary" />
-        <KpiCard label="Agent Replied" value={String(summary.agent_replied)} />
-        <KpiCard label="Closed" value={String(summary.closed)} />
+        <KpiCard label="Total Conversations" value={count(summary?.total)} />
+        <KpiCard label="Awaiting Agent Reply" value={count(summary?.awaiting_agent_reply)} tone="primary" />
+        <KpiCard label="Agent Replied" value={count(summary?.agent_replied)} />
+        <KpiCard label="Closed" value={count(summary?.closed)} />
       </div>
 
       <Panel
@@ -224,7 +258,7 @@ export function CustomerRepliesPanel() {
             <StatusPill>SMS · Coming Soon</StatusPill>
             <Btn onClick={() => setView(view === "matched" ? "unmatched" : "matched")}>
               {view === "matched"
-                ? `Unmatched Replies (${summary.unmatched || unmatchedTotal})`
+                ? `Unmatched Replies${unmatchedCount == null ? "" : ` (${unmatchedCount})`}`
                 : "← All Customer Replies"}
             </Btn>
           </div>
@@ -232,7 +266,15 @@ export function CustomerRepliesPanel() {
       >
         {error ? (
           <p role="alert" className="mb-3 rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-[13px] text-destructive">
-            {error}
+            {error}{" "}
+            <button type="button" className="font-semibold underline" onClick={() => setReloadTick((n) => n + 1)}>
+              Try again
+            </button>
+          </p>
+        ) : null}
+        {linkNotice && view === "unmatched" ? (
+          <p role="status" className="mb-3 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-[13px]">
+            {linkNotice}
           </p>
         ) : null}
 
@@ -311,11 +353,11 @@ export function CustomerRepliesPanel() {
                   <Skeleton key={i} className="h-10" />
                 ))}
               </div>
-            ) : rows.length === 0 ? (
+            ) : rows.length === 0 && error ? null : rows.length === 0 ? (
               <EmptyState
-                title={filtered || summary.total === 0 ? (summary.total === 0 && !filtered ? "No customer replies yet" : "No conversations match these filters") : "No conversations match these filters"}
+                title={summary?.total === 0 ? "No customer replies yet" : "No conversations match these filters"}
                 description={
-                  summary.total === 0 && !filtered
+                  summary?.total === 0
                     ? "Replies to collection emails for your assigned Clients will appear here."
                     : "Change or reset the filters to see more conversations."
                 }
@@ -336,7 +378,7 @@ export function CustomerRepliesPanel() {
                 ]}
               >
                 {rows.map((row) => {
-                  const minutes = ackMinutesLeft(row.acknowledgment, summary.server_time, now);
+                  const minutes = ackMinutesLeft(row.acknowledgment, summary?.server_time, now);
                   const unread = row.unread_count > 0;
                   return (
                     <Tr key={row.id}>
@@ -354,6 +396,11 @@ export function CustomerRepliesPanel() {
                           {row.subject || "(No subject)"}
                         </p>
                         <p className="line-clamp-1 text-[12px] text-muted-foreground">{row.preview || "(No text)"}</p>
+                        {row.intent ? (
+                          <div className="mt-1">
+                            <IntentBadge intent={row.intent} />
+                          </div>
+                        ) : null}
                       </Td>
                       <Td>{fmtDateTime(row.latest_received_at)}</Td>
                       <Td>
@@ -408,14 +455,14 @@ export function CustomerRepliesPanel() {
               <Skeleton key={i} className="h-10" />
             ))}
           </div>
-        ) : unmatched.length === 0 ? (
+        ) : unmatched.length === 0 && error ? null : unmatched.length === 0 ? (
           <EmptyState
             title="No unmatched replies"
             description="Every incoming email is linked to a customer account."
           />
         ) : (
           <>
-            <DataTable minWidth={900} head={["From", "Client", "Subject & Preview", "Received", ""]}>
+            <DataTable minWidth={900} head={["From", "Received At", "Subject & Preview", "Received", ""]}>
               {unmatched.map((row) => (
                 <Tr key={row.id}>
                   <Td>
@@ -430,11 +477,17 @@ export function CustomerRepliesPanel() {
                     {row.possible_accounts > 0 ? (
                       <p className="text-[11px] text-muted-foreground">{row.possible_accounts} possible account{row.possible_accounts === 1 ? "" : "s"}</p>
                     ) : null}
+                    {row.note ? <p className="text-[11px] text-warning-foreground">{row.note}</p> : null}
                   </Td>
                   <Td>{fmtDateTime(row.received_at)}</Td>
                   <Td>
                     {row.can_link ? (
-                      <Btn onClick={() => setLinking(row)}>Review &amp; Link</Btn>
+                      <Btn 
+                        onClick={() => {
+                          setLinkNotice("");
+                          setLinking(row);
+                        }}
+                      >Review &amp; Link</Btn>
                     ) : (
                       <span className="text-[12px] text-muted-foreground">View only</span>
                     )}
@@ -463,6 +516,11 @@ export function CustomerRepliesPanel() {
             setLinking(null);
             setView("matched");
           }}
+          onAlreadyLinked={(message) => {
+            setLinking(null);
+            setLinkNotice(message);
+            setReloadTick((n) => n + 1);
+          }}
         />
       ) : null}
     </>
@@ -473,16 +531,19 @@ function LinkDialog({
   emailId,
   onClose,
   onLinked,
+  onAlreadyLinked,
 }: {
   emailId: number;
   onClose: () => void;
   onLinked: () => void;
+  /** Someone else linked it first. */
+  onAlreadyLinked: (message: string) => void;
 }) {
   const navigate = useNavigate();
   const [detail, setDetail] = useState<UnmatchedDetail | null>(null);
   const [q, setQ] = useState("");
   const [debounced, setDebounced] = useState("");
-  const [candidates, setCandidates] = useState<CandidateAccount[]>([]);
+  const [candidates, setCandidates] = useState<CandidateAccount[] | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -499,7 +560,7 @@ function LinkDialog({
         if (!cancelled) setDetail(res);
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Could not load this email");
+        if (!cancelled) setError(replyErrorText(err, "Could not load this email."));
       });
     return () => {
       cancelled = true;
@@ -512,8 +573,10 @@ function LinkDialog({
       .then((res) => {
         if (!cancelled) setCandidates(res.items || []);
       })
-      .catch(() => {
-        if (!cancelled) setCandidates([]);
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setCandidates([]);
+        setError(replyErrorText(err, "Could not load the accounts."));
       });
     return () => {
       cancelled = true;
@@ -529,7 +592,11 @@ function LinkDialog({
       onLinked();
       navigate(`/payflow/comms/replies/${res.conversation_id}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not link this email");
+      if (asReplyError(err)?.code === "already_linked") {
+        onAlreadyLinked(replyErrorText(err, "This email is already linked to an account."));
+        return;
+      }
+      setError(replyErrorText(err, "Could not link this email."));
       setBusy(false);
     }
   }
@@ -555,13 +622,22 @@ function LinkDialog({
       <div className="space-y-3">
         {error ? <p className="text-[12px] text-destructive">{error}</p> : null}
         <div className="rounded-lg border border-border bg-surface p-3 text-[13px]">
-          <p className="font-semibold">{detail?.subject || "Loading email…"}</p>
+          <p className="font-semibold">{detail ? detail.subject || "(No subject)" : error ? "Email not available" : "Loading email…"}</p>
           {detail ? (
             <>
               <p className="text-[11px] text-muted-foreground">
-                From {detail.from_email || "—"} · To {detail.to_email || "—"} · {fmtDateTime(detail.received_at)}
+                From {detail.from_name ? `${detail.from_name} · ` : ""}
+                {detail.from_email || "—"} · To {detail.to_email || "—"} · {fmtDateTime(detail.received_at)}
               </p>
-              <p className="mt-2 leading-relaxed whitespace-pre-wrap">{detail.text || "(No text)"}</p>
+              {detail.client ? <p className="text-[11px] text-muted-foreground">Client {detail.client.name}</p> : null}
+              {detail.note ? (
+                <p className="mt-2 rounded-md border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-[12px]">{detail.note}</p>
+              ) : null}
+              <EmailContent text={detail.text} fullText={detail.full_text} html={detail.html} />
+              <EmailAttachments files={detail.attachments} />
+              {detail.attachments?.length ? (
+                <p className="mt-1 text-[11px] text-muted-foreground">Files can be opened after the email is linked.</p>
+              ) : null}
             </>
           ) : null}
         </div>
@@ -571,7 +647,9 @@ function LinkDialog({
           placeholder="Search accounts by name or reference"
         />
         <ul className="max-h-52 space-y-1 overflow-y-auto">
-          {candidates.length === 0 ? (
+          {candidates === null ? (
+            <li className="py-4 text-center text-[12px] text-muted-foreground">Loading accounts…</li>
+          ) : candidates.length === 0 ? (
             <li className="py-4 text-center text-[12px] text-muted-foreground">
               No accounts in your scope match this search.
             </li>
@@ -588,7 +666,9 @@ function LinkDialog({
                 >
                   <span>
                     <span className="font-medium">{account.customer_name || "Customer"}</span>
-                    <span className="ml-2 text-muted-foreground">{account.account_reference}</span>
+                    <span className="ml-2 text-muted-foreground">
+                      {[account.account_reference, account.case_reference].filter(Boolean).join(" · ")}
+                    </span>
                     {account.suggested ? (
                       <span className="ml-2 text-[11px] font-semibold text-primary">Suggested</span>
                     ) : null}

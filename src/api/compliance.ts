@@ -1,15 +1,19 @@
 import { apiRequest } from "./client";
 import type {
-  ComplianceApiCatalog,
   ComplianceApiListResponse,
   ComplianceApiRule,
   ClientComplianceRulesResponse,
-  ComplianceCatalog,
   ComplianceJurisdictionsResponse,
-  ComplianceRuleHistory,
-  ComplianceRuleSaveBody,
-  ComplianceRuleTypeOption,
 } from "../types";
+import type {
+  ComplianceEvaluateBody,
+  ComplianceEvaluation,
+  ComplianceHistory,
+  ComplianceHoliday,
+  ComplianceHolidayBody,
+  ComplianceRuleCatalog,
+  ComplianceRuleSavePayload,
+} from "../types/compliance";
 
 export interface ComplianceListParams {
   search?: string;
@@ -37,33 +41,9 @@ function query(params: object) {
   return text ? `?${text}` : "";
 }
 
-/** Dropdown lists for the compliance rules screen (`GET /payflow/compliance/catalog`). */
+/** Dropdown lists for the compliance screens (`GET /payflow/compliance/catalog`). */
 export function getComplianceRuleCatalog() {
-  return apiRequest<ComplianceApiCatalog>("/payflow/compliance/catalog");
-}
-
-/** Catalog shaped for the Add / Edit Compliance Rule form. */
-export function loadComplianceEditorCatalog(): Promise<{
-  catalog: ComplianceCatalog;
-  ruleTypes: ComplianceRuleTypeOption[];
-}> {
-  return getComplianceRuleCatalog().then((raw) => {
-    const topics = (raw.categories || []).map((name) => name.trim()).filter(Boolean);
-    const ruleTypes = (raw.rule_types || []).filter((item) => item.code && item.name);
-    const catalog: ComplianceCatalog = {
-      categories: topics.map((name) => ({ name, fields: [] })),
-      classifications: raw.enforcements || [],
-      statuses: raw.statuses || [],
-      channels: raw.channels || [],
-      actions: raw.actions || [],
-      collector_types: raw.collector_types || [],
-      debt_types: raw.debt_types || [],
-      countries: (raw.countries || []).map((item) => item.name).filter(Boolean),
-      override_levels: raw.override_policies || [],
-      weekdays: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
-    };
-    return { catalog, ruleTypes };
-  });
+  return apiRequest<ComplianceRuleCatalog>("/payflow/compliance/catalog");
 }
 
 /** Countries, or states for one country (`GET /payflow/compliance/jurisdictions`). */
@@ -101,14 +81,14 @@ export function getComplianceRule(ruleId: number) {
   return apiRequest<ComplianceApiRule>(`/payflow/compliance/rules/${ruleId}`);
 }
 
-export function createComplianceRule(body: ComplianceRuleSaveBody) {
+export function createComplianceRule(body: ComplianceRuleSavePayload) {
   return apiRequest<ComplianceApiRule>("/payflow/compliance/rules", {
     method: "POST",
     body,
   });
 }
 
-export function updateComplianceRule(ruleId: number, body: ComplianceRuleSaveBody) {
+export function updateComplianceRule(ruleId: number, body: ComplianceRuleSavePayload) {
   return apiRequest<ComplianceApiRule>(`/payflow/compliance/rules/${ruleId}/update`, {
     method: "POST",
     body,
@@ -156,7 +136,35 @@ export function archiveComplianceRule(ruleId: number, reason?: string) {
 }
 
 export function getComplianceRuleHistory(ruleId: number) {
-  return apiRequest<ComplianceRuleHistory>(`/payflow/compliance/rules/${ruleId}/history`);
+  return apiRequest<ComplianceHistory>(`/payflow/compliance/rules/${ruleId}/history`);
+}
+
+/** Plain-language AI summary: "What it is", "When it applies", "What happens". */
+export function explainComplianceRule(ruleId: number) {
+  return apiRequest<{ text: string }>(`/payflow/compliance/rules/${ruleId}/explain`, { method: "POST" });
+}
+
+/** Rule testing: would this contact be allowed? */
+export function evaluateCompliance(body: ComplianceEvaluateBody) {
+  return apiRequest<ComplianceEvaluation>("/payflow/compliance/evaluate", { method: "POST", body });
+}
+
+export function listComplianceHolidays() {
+  return apiRequest<{ holidays: ComplianceHoliday[] }>("/payflow/compliance/holidays");
+}
+
+/** Add a restricted date, or edit one when `holidayId` is given. Operations Admin. */
+export function saveComplianceHoliday(body: ComplianceHolidayBody, holidayId?: number | null) {
+  return apiRequest<ComplianceHoliday>(
+    holidayId == null ? "/payflow/compliance/holidays" : `/payflow/compliance/holidays/${holidayId}/update`,
+    { method: "POST", body },
+  );
+}
+
+export function deleteComplianceHoliday(holidayId: number) {
+  return apiRequest<{ message: string }>(`/payflow/compliance/holidays/${holidayId}/delete`, {
+    method: "POST",
+  });
 }
 
 /** Rules in force for a saved client (`GET /payflow/clients/{id}/compliance-rules`). */
@@ -194,11 +202,13 @@ export async function previewActiveComplianceRules(country: string, state?: stri
     status: "Active",
     limit: 200,
   });
-  if (!state) return scoped.rules;
+  // Another client's own rules never apply to a client that is still being created.
+  const shared = scoped.rules.filter((rule) => rule.client_id == null);
+  if (!state) return shared;
   const countryWide = await listComplianceRules({ country, status: "Active", limit: 200 });
-  const seen = new Set(scoped.rules.map((rule) => rule.id));
-  const broader = countryWide.rules.filter((rule) => !rule.state && !seen.has(rule.id));
-  return [...scoped.rules, ...broader];
+  const seen = new Set(shared.map((rule) => rule.id));
+  const broader = countryWide.rules.filter((rule) => rule.client_id == null && !rule.state && !seen.has(rule.id));
+  return [...shared, ...broader];
 }
 
 export interface ComplianceAuditEntry {
@@ -208,7 +218,9 @@ export interface ComplianceAuditEntry {
   rule_id: number | null;
   rule_name: string | null;
   client_id: number | null;
+  client_name: string | null;
   account_id: number | null;
+  account_reference: string | null;
   event: string | null;
   reason: string | null;
   before: unknown;

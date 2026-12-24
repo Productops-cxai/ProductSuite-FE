@@ -20,6 +20,7 @@ import {
   PaymentSettingsSection,
   ProfileSection,
   SupervisorSection,
+  dataSourceTypeFromDetail,
   draftFromDetail,
   draftToUpdatePayload,
   emptyDraft,
@@ -33,16 +34,16 @@ import {
 import {
   ClientAccountsTab,
   ClientCommunicationsTab,
+  ClientOverviewTab,
+  ClientReviewsTab,
   ClientRulesTab,
   ClientWorkflowsTab,
 } from "../../components/payflow/client-detail-tabs";
 import { PortfolioSection } from "../../components/payflow/portfolio-section";
 import {
   Btn,
-  KpiCard,
   PageHeader,
   Panel,
-  PrimaryCell,
   SectionHeading,
   StatusPill,
   TabBar,
@@ -71,9 +72,10 @@ const MAIN_TABS = [
   "Overview",
   "Sub-Clients / Portfolios",
   "Accounts",
-  "Communications",
   "Workflows",
+  "Communications",
   "Rules",
+  "Human Reviews",
   "Configuration",
 ] as const;
 
@@ -88,6 +90,7 @@ const TAB_ANY_OF: Record<MainTab, string[] | null> = {
   Communications: ["view_communications"],
   Workflows: ["view_workflows"],
   Rules: ["view_rules"],
+  "Human Reviews": ["view_human_reviews"],
 };
 
 const CONFIG_SECTIONS = [
@@ -100,6 +103,11 @@ const CONFIG_SECTIONS = [
 ] as const;
 
 type ConfigSection = (typeof CONFIG_SECTIONS)[number];
+
+/** What the section is called on screen, where that differs from its key. */
+const CONFIG_SECTION_LABELS: Partial<Record<ConfigSection, string>> = {
+  General: "Client Profile",
+};
 
 const CONFIG_FIELD_KEYS: Record<
   Exclude<ConfigSection, "AI & Governance" | "Assigned Users">,
@@ -500,6 +508,7 @@ export function PayFlowClientDetailPage() {
     );
   }, [detail, draft]);
   // Align with list/banner: required onboarding only (portfolios are optional).
+  const overviewPortfolios = useMemo(() => detail?.portfolios || [], [detail?.portfolios]);
   const requiredStepsDone = detail?.onboarding?.completed_required;
   const requiredStepsTotal = detail?.onboarding?.total_required;
   const requiredActivationChecks = activationChecks.filter((c) => c.required);
@@ -543,6 +552,8 @@ export function PayFlowClientDetailPage() {
   }
 
   const statusLabel = detail.status_label || detail.status;
+  const dataSource = operationalSourceFromDetail(detail);
+  const isFile = dataSourceTypeFromDetail(detail) === "file";
   const sectionProps = {
     draft,
     patch,
@@ -613,6 +624,11 @@ export function PayFlowClientDetailPage() {
                 >
                   Activate Client
                 </Btn>
+                {!canActivate ? (
+                  <span className="text-[11px] text-muted-foreground">
+                    Complete all required setup first
+                  </span>
+                ) : null}
               </>
             ) : null}
             {canDelete ? (
@@ -646,20 +662,13 @@ export function PayFlowClientDetailPage() {
         ) : null}
         <StatusPill
           tone={
-            operationalSourceFromDetail(detail) &&
-            (detail.connection_status || "").toLowerCase() === "connected"
+            isFile ||
+            (dataSource && (detail.connection_status || "").toLowerCase() === "connected")
               ? "info"
-              : (detail.added_through || "").toLowerCase() === "file_upload" &&
-                  (detail.data_source_type || "").toLowerCase() === "file"
-                ? "info"
-                : "warning"
+              : "warning"
           }
         >
-          {operationalSourceFromDetail(detail) ||
-            ((detail.added_through || "").toLowerCase() === "file_upload" &&
-            (detail.data_source_type || "").toLowerCase() === "file"
-              ? "File upload"
-              : "No data source")}
+          {dataSource ? `Source: ${dataSource}` : "No data source"}
         </StatusPill>
         <StatusPill>Supervisor: {supervisorLabel}</StatusPill>
       </div>
@@ -749,43 +758,11 @@ export function PayFlowClientDetailPage() {
       <TabBar tabs={visibleTabs} active={tab} onChange={changeTab} />
 
       {tab === "Overview" && (
-        <div className="space-y-4">
-          <Panel
-            title="Latest Source File"
-            description="Every figure on this page is based on the most recently received and assigned file."
-          >
-            <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
-              <PrimaryCell
-                title={detail.updated_at ? new Date(detail.updated_at).toLocaleString() : "—"}
-                subtitle="Last updated"
-              />
-              <PrimaryCell title="—" subtitle="Assigned to Collections" />
-              <PrimaryCell title="—" subtitle="Accounts in this File" />
-              <PrimaryCell title="—" subtitle="Change Since Previous File" />
-            </div>
-          </Panel>
-          <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
-            <KpiCard label="Customer Accounts" value="0" />
-            <KpiCard label="Active Cases" value="0" />
-            <KpiCard label="Outstanding" value="—" />
-            <KpiCard label="Recovered" value="—" />
-          </div>
-          <div className="grid gap-4 lg:grid-cols-2">
-            <Panel title="Collection Summary">
-              <ul className="space-y-2 text-[13px]">
-                <li className="flex justify-between"><span className="text-muted-foreground">Accounts under collection</span><span>0</span></li>
-                <li className="flex justify-between"><span className="text-muted-foreground">Outstanding balance</span><span>—</span></li>
-                <li className="flex justify-between"><span className="text-muted-foreground">Amount recovered</span><span>—</span></li>
-                <li className="flex justify-between"><span className="text-muted-foreground">Recovery rate</span><span>—</span></li>
-              </ul>
-            </Panel>
-            <Panel title="File intake">
-              <p className="text-[13px] text-muted-foreground">
-                Performance panels for communications and human review will return after redesign.
-              </p>
-            </Panel>
-          </div>
-        </div>
+        <ClientOverviewTab
+          clientId={detail.id}
+          clientName={detail.name}
+          portfolios={overviewPortfolios}
+        />
       )}
 
       {tab === "Sub-Clients / Portfolios" && (
@@ -828,6 +805,10 @@ export function PayFlowClientDetailPage() {
           canEditOptional={canModifyConfig || canModifyGov}
           canEditMandatory={canModifyGov}
         />
+      )}
+
+      {tab === "Human Reviews" && (
+        <ClientReviewsTab clientId={detail.id} clientName={detail.name} />
       )}
 
       {tab === "Configuration" && (
@@ -881,31 +862,24 @@ export function PayFlowClientDetailPage() {
               <OverviewCard
                 title="Data Source"
                 tone={
-                  (operationalSourceFromDetail(detail) &&
-                    (detail.connection_status || "").toLowerCase() === "connected") ||
-                  ((detail.added_through || "").toLowerCase() === "file_upload" &&
-                    (detail.data_source_type || "").toLowerCase() === "file")
+                  isFile ||
+                  (dataSource && (detail.connection_status || "").toLowerCase() === "connected")
                     ? "success"
                     : "warning"
                 }
                 status={
-                  operationalSourceFromDetail(detail)
-                    ? detail.connection_status_label || "Not Connected"
-                    : (detail.added_through || "").toLowerCase() === "file_upload" &&
-                        (detail.data_source_type || "").toLowerCase() === "file"
-                      ? "Ready for file intake"
+                  isFile
+                    ? "Ready for file intake"
+                    : dataSource
+                      ? detail.connection_status_label || "Not Connected"
                       : "Not selected"
                 }
                 lines={
-                  operationalSourceFromDetail(detail)
-                    ? [
-                        operationalSourceFromDetail(detail) || "CRM",
-                        `${detail.environment || "Sandbox"} · ${detail.sync_frequency || "Every 15 minutes"}`,
-                      ]
-                    : (detail.added_through || "").toLowerCase() === "file_upload" &&
-                        (detail.data_source_type || "").toLowerCase() === "file"
-                      ? ["File upload", "Accounts arrive from the uploaded file"]
-                      : ["No source selected", "Choose CRM or ACE"]
+                  isFile
+                    ? [dataSource || "CRM", "Accounts arrive by daily file upload"]
+                    : dataSource
+                      ? [dataSource]
+                      : ["No source selected", "Choose a data source"]
                 }
                 onClick={() => goSetupTarget("Data Source")}
               />
@@ -981,7 +955,7 @@ export function PayFlowClientDetailPage() {
                         : "text-muted-foreground hover:bg-surface",
                     )}
                   >
-                    <span className="min-w-0 truncate">{s}</span>
+                    <span className="min-w-0 truncate">{CONFIG_SECTION_LABELS[s] ?? s}</span>
                     {hint ? (
                       <span
                         className={cn(
@@ -997,7 +971,7 @@ export function PayFlowClientDetailPage() {
               })}
             </div>
             <Panel
-              title={configSection}
+              title={CONFIG_SECTION_LABELS[configSection] ?? configSection}
               description={
                 configSection === "Branding & Channels"
                   ? brandingReadOnly

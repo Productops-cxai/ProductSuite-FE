@@ -3,6 +3,7 @@ import { ApiError } from "../../../api/client";
 import { getEmailSubjectDetails } from "../../../api/emailSubjects";
 import { formatCount, formatRate, formatWhen } from "../../../lib/emailSubjectFormat";
 import { Modal } from "../../ui/Modal";
+import { FilterSelect, StatusPill } from "../lovable/payflow-ui";
 import type { EmailSubjectDetails, EmailSubjectFilters } from "../../../types/emailSubjects";
 import { EmailInsightPanel } from "./EmailInsightPanel";
 import { MeasuredMetrics } from "./MeasuredMetrics";
@@ -61,7 +62,7 @@ export function EmailSubjectDetailsModal({
   }, [subjectKey, period, filterKey]);
 
   const variation = data?.variations[variationIndex] || data?.variations[0];
-  const stages = data?.reminder_stages?.length ? data.reminder_stages.join(" · ") : "Reminder stage not recorded";
+  const stages = data?.reminder_stages?.length ? data.reminder_stages.join(" / ") : "Reminder stage not recorded";
 
   return (
     <Modal
@@ -70,7 +71,7 @@ export function EmailSubjectDetailsModal({
       size="2xl"
       showClose
       title={data?.subject || "Subject details"}
-      description={subjectKey ? stages : undefined}
+      description={subjectKey ? `Subject analysis · ${stages}` : undefined}
       footer={
         <div className="mt-2 flex justify-end">
           <button
@@ -94,44 +95,60 @@ export function EmailSubjectDetailsModal({
           {data.contexts.length > 0 ? (
             <p className="text-[12px] text-slate-500">{data.contexts.join(" · ")}</p>
           ) : null}
-          <MeasuredMetrics metrics={data.summary} />
-          <EmailInsightPanel
-            label="Generate AI Insights for this subject"
-            request={{ ...filters, scope: "subject", subject_key: data.subject_key, search: undefined }}
-          />
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            {(
+              [
+                ["Sent", data.summary.sent],
+                ["Delivered", data.summary.delivered],
+                ["Unique Opens", data.summary.opens],
+                ["Unique Clicks", data.summary.clicks],
+                ["Payment Initiated", data.summary.initiated],
+                ["Completed Payments", data.summary.completed],
+              ] as const
+            ).map(([label, value]) => (
+              <div key={label} className="border-b border-slate-200 pb-3">
+                <p className="text-xs text-slate-500">{label}</p>
+                <p className="tabular mt-1 text-xl font-semibold">{formatCount(value)}</p>
+              </div>
+            ))}
+          </div>
+          <p className="text-xs leading-relaxed text-slate-500">
+            Open tracking is an estimate due to privacy protections and automated email-client activity.
+            Payments count successful transactions, not amounts. Attribution: last payment-link click
+            within {data.measurement.attribution_window_days} days; one subject per transaction.
+          </p>
 
-          <section>
-            <h4 className="text-[13px] font-semibold">Communication to payment</h4>
-            <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+          <section className="border-t border-slate-200 pt-4">
+            <h4 className="text-sm font-semibold">Communication-to-Payment Funnel</h4>
+            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
               {data.funnel.map((step) => (
-                <div key={step.label} className="rounded-md border border-slate-200 px-2.5 py-2">
-                  <p className="truncate text-[11px] font-medium text-slate-500">{step.label}</p>
-                  <p className="tabular mt-1 text-[16px] font-bold">{formatCount(step.value)}</p>
-                  <p className="tabular text-[10.5px] text-slate-400">{formatRate(step.pct_of_sent)} of sent</p>
+                <div key={step.label}>
+                  <p className="truncate text-xs text-slate-500">{step.label}</p>
+                  <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className="h-full rounded-full bg-primary"
+                      style={{ width: `${Math.min(100, step.pct_of_sent * 100)}%` }}
+                    />
+                  </div>
+                  <p className="tabular mt-1 text-xs">{formatRate(step.pct_of_sent)} of sent</p>
                 </div>
               ))}
             </div>
           </section>
 
-          <section>
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <h4 className="text-[13px] font-semibold">Performance trend</h4>
-              <div className="flex rounded-md border border-slate-200 p-0.5 text-[12px]">
-                {(["daily", "weekly"] as const).map((item) => (
-                  <button
-                    key={item}
-                    type="button"
-                    onClick={() => setPeriod(item)}
-                    className={
-                      period === item
-                        ? "rounded bg-slate-900 px-2 py-1 text-white"
-                        : "rounded px-2 py-1 text-slate-600"
-                    }
-                  >
-                    {item === "daily" ? "Daily" : "Weekly"}
-                  </button>
-                ))}
-              </div>
+          <section className="border-t border-slate-200 pt-4">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-sm font-semibold">Performance Trend</h4>
+              <FilterSelect
+                label="Group by"
+                className="w-auto"
+                value={period}
+                onChange={(value) => setPeriod(value === "weekly" ? "weekly" : "daily")}
+                options={[
+                  { value: "daily", label: "Daily" },
+                  { value: "weekly", label: "Weekly" },
+                ]}
+              />
             </div>
             {loading ? <p className="text-[12px] text-slate-500">Updating chart…</p> : null}
             <SubjectTrendChart
@@ -142,19 +159,24 @@ export function EmailSubjectDetailsModal({
               ]}
               emptyLabel="No daily or weekly points for this subject in the selected dates."
             />
-            {data.measurement.opens_are_estimated ? (
-              <p className="mt-1 text-[11px] text-slate-400">Opens are estimates. Automatic mail-app opens are excluded.</p>
-            ) : null}
+            <p className="mt-1 text-xs text-slate-500">
+              Estimated opens · Unique clicks · Completed payments
+            </p>
           </section>
 
-          <section className="grid gap-3 lg:grid-cols-3">
-            <Breakdown title="By client" rows={data.breakdown.by_client} />
-            <Breakdown title="By workflow" rows={data.breakdown.by_workflow} />
-            <Breakdown title="By reminder stage" rows={data.breakdown.by_stage} />
+          <section className="grid gap-5 border-t border-slate-200 pt-4 sm:grid-cols-3">
+            <Breakdown title="By Client" rows={data.breakdown.by_client} />
+            <Breakdown title="By Workflow" rows={data.breakdown.by_workflow} />
+            <Breakdown title="By Reminder Stage" rows={data.breakdown.by_stage} />
           </section>
 
-          <section>
-            <h4 className="text-[13px] font-semibold">Sample email</h4>
+          <section className="border-t border-slate-200 pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-sm font-semibold">Sample Email Preview</h4>
+              <StatusPill>
+                {data.variations.length} body {data.variations.length === 1 ? "variation" : "variations"}
+              </StatusPill>
+            </div>
             {data.variations.length === 0 ? (
               <p className="mt-2 text-[12.5px] text-slate-500">No body variations were stored for this subject.</p>
             ) : (
@@ -200,14 +222,17 @@ export function EmailSubjectDetailsModal({
                     </div>
                   </div>
                 ) : null}
+                <p className="mt-3 text-xs text-slate-500">
+                  Results combine distinct bodies sharing this subject; their content is not identical.
+                </p>
               </>
             )}
           </section>
 
-          <section>
-            <h4 className="text-[13px] font-semibold">Similar reminder subjects</h4>
+          <section className="border-t border-slate-200 pt-4">
+            <h4 className="text-sm font-semibold">Similar Reminder Subjects</h4>
             {data.similar.length === 0 ? (
-              <p className="mt-2 text-[12.5px] text-slate-500">No other subjects share this reminder stage.</p>
+              <p className="mt-2 text-[12.5px] text-slate-500">No comparable subjects in the selected context.</p>
             ) : (
               <ul className="mt-2 divide-y divide-slate-100 rounded-lg border border-slate-200">
                 {data.similar.map((row) => (
@@ -220,19 +245,36 @@ export function EmailSubjectDetailsModal({
                       <span>
                         <span className="block text-[13px] font-medium">{row.subject}</span>
                         <span className="block text-[11px] text-slate-500">
-                          {(row.reminder_stages || []).join(", ") || "No stage"}
+                          {[
+                            (row.reminder_stages || []).join(", "),
+                            `${formatCount(row.delivered)} delivered`,
+                            `${formatRate(row.open_rate)} estimated opens`,
+                            `${formatRate(row.click_rate)} clicks`,
+                            `${formatCount(row.completed)} completed payments`,
+                            `${formatRate(row.conversion)} conversion`,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
                         </span>
                       </span>
-                      <span className="shrink-0 text-right text-[11px] text-slate-500">
-                        {formatRate(row.open_rate)} opens
-                        <br />
-                        {formatCount(row.completed)} payments
-                      </span>
+                      <span className="shrink-0 text-xs font-medium text-primary">View Details</span>
                     </button>
                   </li>
                 ))}
               </ul>
             )}
+          </section>
+
+          <section className="border-t border-slate-200 pt-4">
+            <h4 className="text-sm font-semibold text-ai">AI Insight</h4>
+            <EmailInsightPanel
+              label="Generate AI insights"
+              request={{ ...filters, scope: "subject", subject_key: data.subject_key, search: undefined }}
+            />
+            <p className="mt-2 text-xs text-slate-500">
+              Observed associations are not causal: client mix, reminder timing and body variations also
+              affect results.
+            </p>
           </section>
         </div>
       ) : null}

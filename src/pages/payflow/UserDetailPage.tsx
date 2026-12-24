@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   deactivatePayflowUser,
   getPayflowUser,
+  listPayflowClients,
   listPayflowRoles,
   reactivatePayflowUser,
   resendPayflowInvitation,
@@ -62,6 +63,32 @@ export function PayFlowUserDetailPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [statusBusy, setStatusBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  /** Client name to id. A name shared by two clients is left out, so a link is never wrong. */
+  const [clientIds, setClientIds] = useState<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    if (!canManageUsers) return;
+    let cancelled = false;
+    listPayflowClients({})
+      .then((res) => {
+        if (cancelled) return;
+        const ids = new Map<string, number>();
+        const shared = new Set<string>();
+        for (const c of res.clients || []) {
+          if (ids.has(c.name)) shared.add(c.name);
+          ids.set(c.name, c.id);
+        }
+        shared.forEach((name) => ids.delete(name));
+        setClientIds(ids);
+      })
+      .catch(() => {
+        /* names still show, without links */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canManageUsers]);
 
   const actorRank = isOperationsAdmin ? 2 : 1;
 
@@ -129,6 +156,7 @@ export function PayFlowUserDetailPage() {
   const isSupervisor = user.role_scope !== "platform_wide";
   const targetRank = roleRank(user.role_scope, user.role_code);
   const canManageTarget = targetRank <= actorRank;
+  const assignedNames = user.assigned_clients.filter((name) => name !== "None assigned");
 
   return (
     <>
@@ -223,6 +251,12 @@ export function PayFlowUserDetailPage() {
         </p>
       ) : null}
 
+      {user.status === "disabled" ? (
+        <p className="mb-4 rounded-lg border border-warning/40 bg-warning/8 px-4 py-3 text-[12px] text-foreground">
+          This user is inactive and cannot access PayFlow. Assignments and permissions are retained.
+        </p>
+      ) : null}
+
       {message ? (
         <p className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-[12px] text-emerald-800">
           {message}
@@ -250,17 +284,45 @@ export function PayFlowUserDetailPage() {
         <div className="space-y-5">
           {isSupervisor ? (
             <Panel
-              title="Assigned Clients & Access"
-              description="Clients are assigned from Client create/edit. Permissions come from the role. Collection Agents use the same assignment."
+              title="Assigned Clients"
+              description="Visibility only. Assign or remove clients from each Client's Assigned Users section."
             >
-              {user.assigned_clients.includes("None assigned") ||
-              user.assigned_clients.length === 0 ? (
+              {assignedNames.length === 0 ? (
                 <p className="rounded-lg border border-dashed border-slate-300 px-3 py-6 text-center text-[12px] text-slate-500">
-                  No clients assigned yet. Assign this supervisor when creating or editing a client.
+                  No clients assigned. This user cannot see any operational data.
                 </p>
               ) : (
-                <p className="text-[13px] text-slate-700">{user.assigned_clients.join(", ")}</p>
+                <div className="divide-y divide-border rounded-lg border border-border bg-card">
+                  {assignedNames.map((name) => {
+                    const id = clientIds.get(name);
+                    return id != null ? (
+                      <Link
+                        key={name}
+                        to={`/payflow/clients/${id}?tab=Configuration&section=${encodeURIComponent("Assigned Users")}`}
+                        className="block px-3.5 py-2.5 text-[13px] font-medium text-primary hover:underline"
+                      >
+                        {name}
+                      </Link>
+                    ) : (
+                      <p key={name} className="px-3.5 py-2.5 text-[13px] font-medium text-foreground">
+                        {name}
+                      </p>
+                    );
+                  })}
+                </div>
               )}
+              {user.role_permission_names?.length ? (
+                <div className="mt-4 rounded-lg border border-border bg-surface px-3.5 py-3">
+                  <p className="text-[12px] font-medium text-foreground">
+                    {user.role_name} permissions (read-only)
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {user.role_permission_names.map((name) => (
+                      <StatusPill key={name}>{name}</StatusPill>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
             </Panel>
           ) : null}
           {isSupervisor && isOperationsAdmin ? <PortfolioAccessPanel userId={user.id} /> : null}
@@ -289,21 +351,40 @@ export function PayFlowUserDetailPage() {
           </Panel>
         </div>
 
-        <Panel title="Profile">
-          <dl className="space-y-2.5 text-[13px]">
-            <Row label="Name" value={user.full_name} />
-            <Row label="Email" value={user.email} />
-            <Row label="Role" value={user.role_name} />
-            <Row label="Access Scope" value={isSupervisor ? "Client-scoped" : "Platform-wide"} />
-            <Row label="Status" value={user.status_label} />
-            <Row label="Last Active" value={user.last_active || "—"} />
-            <Row label="Permission Profile" value={user.permission_profile} />
-            <Row label="Assigned Clients" value={user.assigned_clients.join(", ") || "—"} />
-          </dl>
-          <Btn variant="ghost" className="mt-4" onClick={() => navigate("/payflow/users")}>
-            Back to list
-          </Btn>
-        </Panel>
+        <div className="space-y-5">
+          <Panel title="Profile">
+            <dl className="space-y-2.5 text-[13px]">
+              <Row label="Name" value={user.full_name} />
+              <Row label="Email" value={user.email} />
+              <Row label="Role" value={user.role_name} />
+              <Row label="Access Scope" value={isSupervisor ? "Client-scoped" : "Platform-wide"} />
+              <Row label="Status" value={user.status_label} />
+              <Row label="Last Active" value={user.last_active || "—"} />
+              <Row label="Permission Profile" value={user.permission_profile} />
+              <Row label="Assigned Clients" value={user.assigned_clients.join(", ") || "—"} />
+            </dl>
+            <Btn variant="ghost" className="mt-4" onClick={() => navigate("/payflow/users")}>
+              Back to list
+            </Btn>
+          </Panel>
+          {isSupervisor && assignedNames.some((name) => clientIds.has(name)) ? (
+            <Panel title="Client Shortcuts">
+              <div className="space-y-1.5">
+                {assignedNames
+                  .filter((name) => clientIds.has(name))
+                  .map((name) => (
+                    <Link
+                      key={name}
+                      to={`/payflow/clients/${clientIds.get(name)}`}
+                      className="block text-[13px] font-medium text-primary hover:underline"
+                    >
+                      {name}
+                    </Link>
+                  ))}
+              </div>
+            </Panel>
+          ) : null}
+        </div>
       </div>
 
       <ConfirmDelete

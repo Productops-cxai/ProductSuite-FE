@@ -26,6 +26,7 @@ function appendFilters(q: URLSearchParams, filters: EmailSubjectFilters) {
   if (filters.strategy_id != null) q.set("strategy_id", String(filters.strategy_id));
   if (filters.reminder_stage) q.set("reminder_stage", filters.reminder_stage);
   if (filters.purpose) q.set("purpose", filters.purpose);
+  if (filters.sender) q.set("sender", filters.sender);
   if (filters.search) q.set("search", filters.search);
 }
 

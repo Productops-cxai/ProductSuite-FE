@@ -16,6 +16,7 @@ import {
   Tr,
   type Tone,
 } from "../../components/payflow/lovable/payflow-ui";
+import { ReplyAiExportPanel } from "../../components/payflow/replies/ReplyAiExportPanel";
 import { MobileRecordCard, MobileRecordCards } from "../../components/ui/MobileRecordCards";
 import { Pagination } from "../../components/ui/Pagination";
 import { useIsMobile } from "../../hooks/useIsMobile";
@@ -499,6 +500,8 @@ export function PayFlowAiEvalExportPage() {
           {error}
         </p>
       ) : null}
+
+      <ReplyAiExportPanel clientId={clientId()} />
 
       {!preview && !loading ? (
         <EmptyState

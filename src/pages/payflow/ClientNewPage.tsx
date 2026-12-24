@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ApiError } from "../../api/client";
 import {
@@ -25,6 +25,7 @@ import {
   type ClientDraftConfig,
 } from "../../components/payflow/client-config-sections";
 import { Btn, PageHeader, Panel, StatusPill, type Tone } from "../../components/payflow/lovable/payflow-ui";
+import { acknowledgmentPayload } from "../../components/payflow/replies/InboundReplySettingsCard";
 import { ClientComplianceRulesPanel } from "../../components/payflow/ClientComplianceRules";
 import {
   getClientComplianceRules,
@@ -36,6 +37,7 @@ import { usePayFlowAccess } from "../../context/PayFlowAccessContext";
 import type { SenderGate } from "../../lib/sender-attribution";
 import { cn } from "../../lib/utils";
 import type { PayflowUser } from "../../types";
+import type { InboundReplySettings } from "../../types/replies";
 
 
 /** Add Client wizard — Data Mapping omitted (fixed under System Mapping). */
@@ -67,6 +69,8 @@ export function PayFlowClientNewPage() {
   const [draft, setDraft] = useState<ClientDraft>(emptyDraft());
   const [clientId, setClientId] = useState<number | null>(null);
   const [supervisors, setSupervisors] = useState<PayflowUser[]>([]);
+  // False for someone who may not list users: the API assigns them to the client they create.
+  const [canAssignUsers, setCanAssignUsers] = useState(false);
   const [governanceRules, setGovernanceRules] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -74,14 +78,18 @@ export function PayFlowClientNewPage() {
   const [complianceSelection, setComplianceSelection] = useState<ClientComplianceChoice[] | null>(null);
   const [complianceTouched, setComplianceTouched] = useState(false);
   const [senderGate, setSenderGate] = useState<SenderGate | null>(null);
+  // Null until the user changes it: the API then keeps its own defaults.
+  const [inboundReply, setInboundReply] = useState<InboundReplySettings | null>(null);
+  const firstSave = useRef<Promise<number> | null>(null);
 
   useEffect(() => {
     // Loaded separately: someone who may create clients but not manage users gets
     // a 403 on the user list, and that must not also empty the governance rules.
     listPayflowUsers()
-      .then((users) =>
-        setSupervisors((users.users || []).filter((u) => u.role_scope === "client_scoped")),
-      )
+      .then((users) => {
+        setSupervisors((users.users || []).filter((u) => u.role_scope === "client_scoped"));
+        setCanAssignUsers(true);
+      })
       .catch(() => {
         /* no user list: the creator is assigned to the client by the API */
       });
@@ -119,14 +127,15 @@ export function PayFlowClientNewPage() {
   const issues: string[] = [];
   issues.push(...postalIssues);
   issues.push(...brandingIssues);
-  if (draft.supervisorUserIds.length === 0) issues.push("Assign at least one supervisor");
+  if (canAssignUsers && draft.supervisorUserIds.length === 0) issues.push("Assign at least one supervisor");
   if (!draft.config.dataSource) {
-    issues.push("Select CRM or ACE as the primary data source");
+    issues.push("Select a primary data source");
   } else if (draft.config.connection !== "Connected") {
     issues.push(`Connect the ${draft.config.dataSource} data source before activation`);
   }
 
-  async function ensureDraftSaved(): Promise<number> {
+  /** Checks the required profile fields without saving anything. */
+  function checkedPayload() {
     const payload = draftToUpdatePayload(draft);
     if (
       !payload.name ||
@@ -190,6 +199,20 @@ export function PayFlowClientNewPage() {
     if (postalError) {
       throw new ApiError(400, postalError);
     }
+    return payload;
+  }
+
+  /** Saves the client as a Draft. Only when the user saves, connects SendGrid, adds a logo or activates. */
+  async function ensureDraftSaved(): Promise<number> {
+    if (inboundReply?.enabled && !inboundReply.template.trim()) {
+      throw new ApiError(400, "Add the acknowledgment text before turning it on.");
+    }
+    const payload = {
+      ...checkedPayload(),
+      // An empty list would remove the creator the API has just assigned.
+      ...(canAssignUsers ? {} : { supervisor_user_ids: undefined }),
+      ...(inboundReply ? { inbound_reply_settings: acknowledgmentPayload(inboundReply) } : {}),
+    };
     if (clientId == null) {
       const created = await createPayflowClient({
         name: payload.name,
@@ -199,9 +222,13 @@ export function PayFlowClientNewPage() {
         industry: payload.industry,
         ai_mode: payload.ai_mode,
       });
-      setClientId(created.id);
-      const updated = await updatePayflowClient(created.id, payload);
-      setDraft(draftFromDetail(updated));
+      try {
+        const updated = await updatePayflowClient(created.id, payload);
+        setDraft(draftFromDetail(updated));
+      } finally {
+        // Last: the sender list must not load before the update clears the API's placeholder From email.
+        setClientId(created.id);
+      }
       return created.id;
     }
     const updated = await updatePayflowClient(clientId, payload);
@@ -228,7 +255,8 @@ export function PayFlowClientNewPage() {
     setBusy(true);
     setError("");
     try {
-      await ensureDraftSaved();
+      const id = await ensureDraftSaved();
+      if (complianceTouched) await persistCompliance(id);
       navigate("/payflow/clients");
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Failed to save draft");
@@ -237,15 +265,43 @@ export function PayFlowClientNewPage() {
     }
   }
 
+  /** SendGrid and the logo belong to a saved client. Two of them at once still create one client. */
+  function ensureClient(): Promise<number> {
+    if (clientId != null) return Promise.resolve(clientId);
+    if (!firstSave.current) {
+      try {
+        checkedPayload();
+      } catch (err) {
+        const detail = err instanceof ApiError ? err.detail : "Check the fields";
+        return Promise.reject(new ApiError(400, `Complete the Client Profile step first. ${detail}`));
+      }
+      setBusy(true);
+      firstSave.current = ensureDraftSaved().finally(() => {
+        firstSave.current = null;
+        setBusy(false);
+      });
+    }
+    return firstSave.current;
+  }
+
   async function continueNext() {
-    setBusy(true);
     setError("");
+    // A new client is not saved by Continue: it becomes a Draft only when the user saves it.
+    if (clientId == null) {
+      try {
+        checkedPayload();
+        setStep((s) => Math.min(steps.length - 1, s + 1));
+      } catch (err) {
+        setError(err instanceof ApiError ? err.detail : "Check the client profile");
+      }
+      return;
+    }
+    // Already saved by the user: keep the saved Draft up to date.
+    setBusy(true);
     try {
       const id = await ensureDraftSaved();
       if (step === 5 || complianceTouched) await persistCompliance(id);
-      const detail = await getPayflowClient(id);
-      setClientId(id);
-      setDraft(draftFromDetail(detail));
+      setDraft(draftFromDetail(await getPayflowClient(id)));
       setStep((s) => Math.min(steps.length - 1, s + 1));
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Failed to save step");
@@ -331,6 +387,9 @@ export function PayFlowClientNewPage() {
     clientId,
     senderGate,
     onSenderGateChange: setSenderGate,
+    ensureClient,
+    inboundReply,
+    onInboundReplyChange: setInboundReply,
     onClientUpdated: (updated: { logo_url?: string | null }) => {
       setDraft((d) => ({
         ...d,
@@ -440,9 +499,11 @@ export function PayFlowClientNewPage() {
                   draft.config.dataSource
                     ? [
                         draft.config.dataSource,
-                        `${draft.config.connection} · ${draft.config.environment} · ${draft.config.syncFrequency}`,
+                        draft.config.dataSourceType === "file"
+                          ? "Daily file upload"
+                          : draft.config.connection,
                       ]
-                    : ["Not selected", "Choose CRM or ACE"]
+                    : ["Not selected", "Choose a data source"]
                 }
                 tone={connectionTone(draft.config.dataSource ? draft.config.connection : "Not Connected")}
               />

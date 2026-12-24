@@ -71,6 +71,7 @@ function formatDateTime(value?: string | null): string {
 function phase1StatusLabel(status?: string | null, statusLabel?: string | null): string {
   const raw = (statusLabel || status || "").toLowerCase();
   if (raw === "active") return "Active";
+  if (raw === "paused") return "Paused";
   return "Draft";
 }
 
@@ -91,12 +92,15 @@ export function PayFlowClientsPage() {
     if (!raw) return "All Statuses";
     if (raw.toLowerCase() === "active") return "Active";
     if (raw.toLowerCase() === "draft") return "Draft";
+    if (raw.toLowerCase() === "paused") return "Paused";
     return "All Statuses";
   });
+  const [aiMode, setAiMode] = useState("All AI Modes");
+  const [supervisor, setSupervisor] = useState("All Supervisors");
   const [addedThrough, setAddedThrough] = useState("All Sources");
   const [pendingDelete, setPendingDelete] = useState<PayflowClient | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const filterKey = `${search}|${status}|${addedThrough}`;
+  const filterKey = `${search}|${status}|${aiMode}|${supervisor}|${addedThrough}`;
   const { offset, pageSize, goPrev, goNext } = useOffsetPagination(PAGE_SIZE, filterKey);
 
   const load = async () => {
@@ -117,6 +121,16 @@ export function PayFlowClientsPage() {
     void load();
   }, []);
 
+  const supervisorOptions = useMemo(() => {
+    const names = new Set<string>();
+    for (const c of clients) {
+      for (const s of c.supervisors || []) {
+        if (s.full_name) names.add(s.full_name);
+      }
+    }
+    return ["All Supervisors", ...Array.from(names).sort((a, b) => a.localeCompare(b))];
+  }, [clients]);
+
   const filtered = useMemo(() => {
     return clients.filter((c) => {
       const q = search.trim().toLowerCase();
@@ -131,13 +145,20 @@ export function PayFlowClientsPage() {
       if (status !== "All Statuses") {
         if (phase1StatusLabel(c.status, c.status_label) !== status) return false;
       }
+      if (aiMode !== "All AI Modes" && c.ai_mode_label !== aiMode) return false;
+      if (
+        supervisor !== "All Supervisors" &&
+        !(c.supervisors || []).some((s) => s.full_name === supervisor)
+      ) {
+        return false;
+      }
       if (addedThrough !== "All Sources") {
         const label = c.added_through_label || "Created";
         if (label !== addedThrough) return false;
       }
       return true;
     });
-  }, [clients, search, status, addedThrough]);
+  }, [clients, search, status, aiMode, supervisor, addedThrough]);
 
   const rows = useMemo(
     () => filtered.slice(offset, offset + pageSize),
@@ -204,7 +225,19 @@ export function PayFlowClientsPage() {
           label="Status"
           value={status}
           onChange={setStatus}
-          options={["All Statuses", "Draft", "Active"]}
+          options={["All Statuses", "Active", "Paused", "Draft"]}
+        />
+        <FilterSelect
+          label="AI Mode"
+          value={aiMode}
+          onChange={setAiMode}
+          options={["All AI Modes", "Autopilot", "Supervised AI"]}
+        />
+        <FilterSelect
+          label="Supervisor"
+          value={supervisor}
+          onChange={setSupervisor}
+          options={supervisorOptions}
         />
         <FilterSelect
           label="Added through"
@@ -291,9 +324,9 @@ export function PayFlowClientsPage() {
             "Client Type",
             "Business Use Case",
             "Status",
+            "Added Through",
             "Created Date",
             "Last Updated Date",
-            "Added through",
             "",
           ]}
         >
@@ -318,7 +351,10 @@ export function PayFlowClientsPage() {
                     <PrimaryCell title={c.name} subtitle={c.industry || c.category || undefined} />
                   </Link>
                   {senderSetupIssue(c.setup_issues) ? (
-                    <p className="mt-1 max-w-[280px] text-[11px] leading-snug text-amber-800 dark:text-amber-200">
+                    <p
+                      title={senderSetupIssue(c.setup_issues) || undefined}
+                      className="mt-1 max-w-[260px] truncate text-[11px] leading-snug text-amber-800 dark:text-amber-200"
+                    >
                       {senderSetupIssue(c.setup_issues)}
                     </p>
                   ) : null}
@@ -337,7 +373,7 @@ export function PayFlowClientsPage() {
                           {remaining > 0
                             ? "Complete setup →"
                             : settingUp
-                              ? "Edit draft"
+                              ? "Edit draft →"
                               : "View setup →"}
                         </Link>
                       ) : null}
@@ -354,8 +390,6 @@ export function PayFlowClientsPage() {
                 <Td>
                   <StatusPill tone={clientStatusTone(statusLabel)}>{statusLabel}</StatusPill>
                 </Td>
-                <Td className="text-muted-foreground">{formatDate(c.created_at)}</Td>
-                <Td className="text-muted-foreground">{formatDateTime(c.updated_at)}</Td>
                 <Td>
                   <StatusPill
                     tone={
@@ -367,8 +401,18 @@ export function PayFlowClientsPage() {
                     {addedLabel}
                   </StatusPill>
                 </Td>
+                <Td className="whitespace-nowrap text-muted-foreground">{formatDate(c.created_at)}</Td>
+                <Td className="whitespace-nowrap text-muted-foreground">
+                  {formatDateTime(c.updated_at)}
+                </Td>
                 <Td>
                   <div className="flex flex-col items-end gap-1">
+                    <Link
+                      to={`/payflow/clients/${c.id}`}
+                      className="whitespace-nowrap text-[12.5px] font-semibold text-primary hover:underline"
+                    >
+                      View →
+                    </Link>
                     {canDelete ? (
                       <button
                         type="button"

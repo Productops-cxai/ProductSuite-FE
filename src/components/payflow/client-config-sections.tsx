@@ -29,6 +29,7 @@ import {
   getCountryMeta,
 } from "../../lib/geo-api";
 import type { PayflowClientMapping, PayflowClientSupervisor, PayflowUser } from "../../types";
+import type { InboundReplySettings } from "../../types/replies";
 
 export type ClientTypeLabel = "First Party" | "Third Party";
 export type AiModeLabel = "Autopilot" | "Supervised AI";
@@ -39,16 +40,17 @@ export type ConnectionLabel =
   | "Connection Failed";
 export type MappingStatusLabel = "Mapped" | "Needs Attention" | "Unmapped" | "Validated";
 
+/** Which system the client's data comes from. ACE follows in phase 2. */
 export type DataSourceLabel = "CRM" | "ACE";
 
-export const DATA_SOURCE_ENVIRONMENTS = ["Sandbox", "Production"] as const;
-export const DATA_SOURCE_SYNC_FREQUENCIES = ["Every 15 minutes", "Hourly", "Daily"] as const;
 
 export interface ClientDraftConfig {
   code: string;
   clientType: ClientTypeLabel;
   useCase: string;
   dataSource: DataSourceLabel | null;
+  /** How the data arrives: daily file upload, or a connection saved earlier. */
+  dataSourceType: "file" | "crm" | null;
   connection: ConnectionLabel;
   environment: string;
   syncFrequency: string;
@@ -198,6 +200,10 @@ export interface SectionProps {
   senderGate?: SenderGate | null;
   onSenderGateChange?: (gate: SenderGate | null) => void;
   onRefreshClient?: () => void;
+  /** Add Client only: saves the client as a Draft if it is not saved yet, and returns its id. */
+  ensureClient?: () => Promise<number>;
+  inboundReply?: InboundReplySettings | null;
+  onInboundReplyChange?: (settings: InboundReplySettings) => void;
   onClientUpdated?: (detail: {
     logo_url?: string | null;
     brand_name?: string;
@@ -290,13 +296,21 @@ export function connectionTone(state: ConnectionLabel): Tone {
   }
 }
 
-/** Saved operational source. File intake is not a CRM/ACE selection. */
+export function dataSourceTypeFromDetail(detail: {
+  data_source_type?: string | null;
+}): "file" | "crm" | null {
+  const type = (detail.data_source_type || "").toLowerCase();
+  return type === "file" || type === "crm" ? type : null;
+}
+
+/** Saved source system. */
 export function operationalSourceFromDetail(detail: {
   data_source_type?: string | null;
   source_system?: string | null;
   source_system_label?: string | null;
 }): DataSourceLabel | null {
-  if ((detail.data_source_type || "").toLowerCase() !== "crm") return null;
+  const type = (detail.data_source_type || "").toLowerCase();
+  if (type !== "file" && type !== "crm") return null;
   const system = `${detail.source_system || ""} ${detail.source_system_label || ""}`.toLowerCase();
   return system.includes("ace") ? "ACE" : "CRM";
 }
@@ -326,11 +340,6 @@ export function connectionToApi(label: ConnectionLabel): string {
   }
 }
 
-function optionsWithCurrent(options: readonly string[], current: string): string[] {
-  if (current && !options.includes(current)) return [current, ...options];
-  return [...options];
-}
-
 export function mappingSummary(config: ClientDraftConfig) {
   return {
     mapped: config.mappings.filter((m) => m.status === "Mapped" || m.status === "Validated").length,
@@ -347,10 +356,11 @@ export function emptyDraft(): ClientDraft {
     supervisorUserIds: [],
     config: {
       code: "",
-      clientType: "Third Party",
+      clientType: "First Party",
       useCase: "Collections",
-      dataSource: null,
-      connection: "Not Connected",
+      dataSource: "CRM",
+      dataSourceType: "file",
+      connection: "Connected",
       environment: "Sandbox",
       syncFrequency: "Every 15 minutes",
       crmClientNumber: "",
@@ -370,7 +380,7 @@ export function emptyDraft(): ClientDraft {
       brandName: "",
       logoUrl: null,
       senderName: "",
-      emailFrom: "collections@payflow.io",
+      emailFrom: "",
       smsSenderId: "PAYFLOW",
       channels: { email: true, sms: true, whatsapp: false },
       governanceRules: [],
@@ -452,10 +462,13 @@ export function draftFromDetail(
       clientType: (detail.client_type_label as ClientTypeLabel) || "Third Party",
       useCase: "Collections",
       dataSource: operationalSourceFromDetail(detail),
+      dataSourceType: dataSourceTypeFromDetail(detail),
       connection:
         (detail.data_source_type || "").toLowerCase() === "crm"
           ? connectionFromDetail(detail.connection_status_label, detail.connection_status)
-          : "Not Connected",
+          : (detail.data_source_type || "").toLowerCase() === "file"
+            ? "Connected"
+            : "Not Connected",
       environment: detail.environment || "Sandbox",
       syncFrequency: detail.sync_frequency || "Every 15 minutes",
       crmClientNumber: detail.crm_client_number || "",
@@ -481,7 +494,7 @@ export function draftFromDetail(
       brandName: detail.brand_name || "",
       logoUrl: detail.logo_url || null,
       senderName: detail.sender_name || "",
-      emailFrom: detail.email_from || "collections@payflow.io",
+      emailFrom: detail.email_from || "",
       smsSenderId: detail.sms_sender_id || "PAYFLOW",
       channels: detail.channels || { email: true, sms: true, whatsapp: false },
       governanceRules: detail.governance_rules || [],
@@ -509,11 +522,10 @@ export function draftToUpdatePayload(draft: ClientDraft) {
     business_domain: "Collections",
     industry: draft.industry.trim() || undefined,
     ai_mode: draft.aiMode,
-    // CRM and ACE are operational connections. Omit until one is chosen so a
-    // file-upload client is not rewritten on an unrelated save.
-    ...(source
+    // Omitted when nothing is chosen, so an unrelated save does not rewrite it.
+    ...(source && draft.config.dataSourceType
       ? {
-          data_source_type: "crm" as const,
+          data_source_type: draft.config.dataSourceType,
           source_system: source === "ACE" ? ("ace" as const) : ("crm" as const),
           connection_status: connectionToApi(draft.config.connection),
         }
@@ -976,7 +988,7 @@ export function ProfileSection({ draft, patch, patchConfig, readOnly }: SectionP
           <TextInput
             value={draft.name}
             onChange={(v) => patch({ name: v })}
-            placeholder="PayPal"
+            placeholder="CLIENT X"
             disabled={readOnly}
           />
         </Field>
@@ -984,7 +996,7 @@ export function ProfileSection({ draft, patch, patchConfig, readOnly }: SectionP
           <TextInput
             value={draft.config.code}
             onChange={(v) => patchConfig({ code: v })}
-            placeholder="PP-CLT-004"
+            placeholder="CLIENT-001"
             disabled={readOnly}
           />
         </Field>
@@ -992,7 +1004,7 @@ export function ProfileSection({ draft, patch, patchConfig, readOnly }: SectionP
           <TextInput
             value={draft.config.crmClientNumber}
             onChange={(v) => patchConfig({ crmClientNumber: v })}
-            placeholder="2022-0001-001"
+            placeholder="0000-0000-000"
             disabled={readOnly}
           />
         </Field>
@@ -1060,11 +1072,6 @@ export function ProfileSection({ draft, patch, patchConfig, readOnly }: SectionP
     disabled={readOnly}
   />
 
-    {draft.config.contactPhone?.length !== 10 && (
-    <div className="text-[11px] text-red-500">
-      Phone number must contain exactly 10 digits after +1.
-    </div>
-  )}
 </Field>
         </div>
       </div>
@@ -1212,40 +1219,11 @@ export function ProfileSection({ draft, patch, patchConfig, readOnly }: SectionP
   );
 }
 
-/* ---------------- Data source (CRM or ACE) ---------------- */
+/* ---------------- Data source ---------------- */
 
 export function DataSourceSection({ draft, patchConfig, readOnly }: SectionProps) {
-  const { dataSource, connection } = draft.config;
-  const connectTimer = useRef<number | null>(null);
-
-  const clearConnectTimer = () => {
-    if (connectTimer.current != null) {
-      window.clearTimeout(connectTimer.current);
-      connectTimer.current = null;
-    }
-  };
-
-  useEffect(() => clearConnectTimer, []);
-
-  const select = (source: DataSourceLabel) => {
-    if (readOnly || source === "ACE") return;
-    clearConnectTimer();
-    patchConfig({
-      dataSource: source,
-      connection: source === dataSource ? connection : "Not Connected",
-    });
-  };
-
-  const test = () => {
-    if (readOnly || !dataSource || connection === "Connecting") return;
-    clearConnectTimer();
-    patchConfig({ connection: "Connecting" });
-    connectTimer.current = window.setTimeout(() => {
-      connectTimer.current = null;
-      patchConfig({ connection: "Connected" });
-    }, 900);
-  };
-
+  const { dataSource, dataSourceType, connection } = draft.config;
+  const needsFileIntake = dataSourceType !== "file" && connection !== "Connected";
   return (
     <div className="space-y-4">
       <p className="text-[13px] text-muted-foreground">
@@ -1258,62 +1236,37 @@ export function DataSourceSection({ draft, patchConfig, readOnly }: SectionProps
           description="PayFlow receives customer and account records from the client's CRM system."
           selected={dataSource === "CRM"}
           disabled={readOnly}
-          onSelect={() => select("CRM")}
+          onSelect={() => {
+            // A working connection saved earlier stays as it is.
+            if (dataSource === "CRM" && !needsFileIntake) return;
+            patchConfig({ dataSource: "CRM", dataSourceType: "file", connection: "Connected" });
+          }}
         />
         <ChoiceCard
           title="ACE"
           description="PayFlow receives customer and account records from the ACE collection platform."
           selected={dataSource === "ACE"}
+          badge="Coming soon"
           disabled
         />
       </div>
 
-      {dataSource && (
+      {dataSourceType === "file" ? (
         <div className="rounded-lg border border-border bg-surface p-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-[13px] font-semibold text-foreground">{dataSource} connection</p>
-              <p className="text-[11px] text-muted-foreground">
-                Connection details are confirmed with the client during technical setup.
-              </p>
-            </div>
-            <StatusPill tone={connectionTone(connection)}>{connection}</StatusPill>
-          </div>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            <Field label="Environment">
-              <SelectInput
-                value={draft.config.environment}
-                options={optionsWithCurrent(DATA_SOURCE_ENVIRONMENTS, draft.config.environment)}
-                onChange={(environment) => patchConfig({ environment })}
-                disabled={readOnly}
-              />
-            </Field>
-            <Field label="Sync Frequency">
-              <SelectInput
-                value={draft.config.syncFrequency}
-                options={optionsWithCurrent(DATA_SOURCE_SYNC_FREQUENCIES, draft.config.syncFrequency)}
-                onChange={(syncFrequency) => patchConfig({ syncFrequency })}
-                disabled={readOnly}
-              />
-            </Field>
-          </div>
-          <div className="mt-3 flex gap-2">
-            <Btn onClick={test} disabled={readOnly || connection === "Connecting"}>
-              Test Connection
-            </Btn>
-            <Btn
-              variant="ghost"
-              onClick={() => {
-                clearConnectTimer();
-                patchConfig({ connection: "Connection Failed" });
-              }}
-              disabled={readOnly}
-            >
-              Simulate failure
-            </Btn>
-          </div>
+          <p className="text-[13px] font-semibold text-foreground">Daily file intake</p>
+          <p className="mt-1 text-[12px] text-muted-foreground">
+            Create the client (sub-clients / portfolios optional), then upload daily files from
+            Accounts / Cases. The file&apos;s Client Number usually carries the client code. Accounts
+            without a sub-client attach to the parent client. Field mapping is configured once under
+            System Mapping.
+          </p>
         </div>
-      )}
+      ) : needsFileIntake ? (
+        <p className="text-[12px] text-muted-foreground">
+          The data source is not ready yet. Select CRM and save to receive this client&apos;s data by
+          daily file.
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -1511,8 +1464,12 @@ export function BrandingSection({
   readOnly,
   clientId,
   onClientUpdated,
+  senderGate,
   onSenderGateChange,
   onRefreshClient,
+  ensureClient,
+  inboundReply,
+  onInboundReplyChange,
 }: SectionProps) {
   const c = draft.config;
   const thirdParty = c.clientType === "Third Party";
@@ -1581,7 +1538,7 @@ export function BrandingSection({
 
   function onLogoSelected(file: File | null) {
     if (!file || readOnly || thirdParty) return;
-    if (clientId == null) {
+    if (clientId == null && !ensureClient) {
       setLogoError("Save earlier steps first so this client exists, then upload a logo.");
       return;
     }
@@ -1604,11 +1561,12 @@ export function BrandingSection({
   }
 
   async function onCropApply(file: File) {
-    if (clientId == null || readOnly || thirdParty) return;
+    if ((clientId == null && !ensureClient) || readOnly || thirdParty) return;
     setLogoBusy(true);
     setLogoError("");
     try {
-      const updated = await uploadPayflowClientLogo(clientId, file);
+      const id = clientId ?? (await ensureClient!());
+      const updated = await uploadPayflowClientLogo(id, file);
       patchConfig({ logoUrl: updated.logo_url || null });
       onClientUpdated?.(updated);
       setCropOpen(false);
@@ -1736,7 +1694,7 @@ export function BrandingSection({
                   <button
                     type="button"
                     className="text-[12px] font-semibold text-primary hover:text-primary-hover disabled:opacity-50"
-                    disabled={logoBusy || clientId == null}
+                    disabled={logoBusy || (clientId == null && !ensureClient)}
                     onClick={() => fileRef.current?.click()}
                   >
                     {logoBusy ? "Uploading…" : c.logoUrl ? "Change logo" : "Upload logo"}
@@ -1771,7 +1729,9 @@ export function BrandingSection({
                   ) : null}
                   {clientId == null ? (
                     <span className="text-[11px] text-muted-foreground">
-                      Save earlier steps first to enable upload.
+                      {ensureClient
+                        ? "Uploading saves this client as a Draft."
+                        : "Save earlier steps first to enable upload."}
                     </span>
                   ) : null}
                 </div>
@@ -1888,23 +1848,41 @@ export function BrandingSection({
       {c.channels.email ? (
         <div className="lg:col-span-2">
           <p className="text-eyebrow mb-2">Email Configuration</p>
-          <EmailSenderConfig
-            clientId={clientId}
-            emailEnabled={c.channels.email}
-            requireVerifiedPrimary={!thirdParty}
-            onGateChange={onSenderGateChange}
-            onRefreshClient={onRefreshClient}
-            onPrimaryChange={(email, displayName) =>
-              patchConfig({
-                emailFrom: email,
-                ...(displayName ? { senderName: c.senderName.trim() ? c.senderName : displayName } : {}),
-              })
-            }
-          />
+          {thirdParty ? (
+            <p className="rounded-lg border border-border bg-surface px-3 py-2 text-[12px] text-muted-foreground">
+              Emails for Third Party clients are sent from PayFlow&apos;s own account, so no SendGrid
+              or sender setup is needed here.
+            </p>
+          ) : (
+            <EmailSenderConfig
+              clientId={clientId}
+              emailEnabled={c.channels.email}
+              onGateChange={onSenderGateChange}
+              onRefreshClient={onRefreshClient}
+              ensureClient={ensureClient}
+              onPrimaryChange={(email, displayName) =>
+                patchConfig({
+                  emailFrom: email,
+                  ...(displayName ? { senderName: c.senderName.trim() ? c.senderName : displayName } : {}),
+                })
+              }
+            />
+          )}
         </div>
       ) : null}
-      {clientId ? <InboundReplySettingsCard clientId={clientId} /> : null}
-      {clientId && !thirdParty ? <ReplyDomainCard clientId={clientId} /> : null}
+      {c.channels.email && !thirdParty && (clientId || ensureClient) ? (
+        <ReplyDomainCard
+          key={`${clientId}-${c.emailFrom}-${senderGate?.verifiedPrimary}`}
+          clientId={clientId}
+        />
+      ) : null}
+      {c.channels.email && (clientId || ensureClient) ? (
+        <InboundReplySettingsCard
+          clientId={clientId}
+          draftValue={inboundReply}
+          onDraftChange={onInboundReplyChange}
+        />
+      ) : null}
     </div>
   );
 }

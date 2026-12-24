@@ -479,6 +479,9 @@ export interface PayflowClientSupervisor {
   permission_names?: string[];
 }
 
+/** Which system a client's files come from. ACE uploads open in phase 2. */
+export type PayflowSourceSystem = "crm" | "ace";
+
 export interface PayflowClient {
   // Back-compat fields relied on by UsersPage / ClientAssignmentPicker.
   id: number;
@@ -497,8 +500,8 @@ export interface PayflowClient {
   ai_mode?: string | null;
   ai_mode_label?: string | null;
   data_source_type?: string | null;
-  /** Upstream system for this client: crm | ace. */
-  source_system?: string | null;
+  /** Upstream system for this client. */
+  source_system?: PayflowSourceSystem | null;
   source_system_label?: string | null;
   connection_status?: string | null;
   connection_status_label?: string | null;
@@ -895,6 +898,7 @@ export interface PayflowImportCounts {
 
 export interface PayflowImportRun {
   id: number;
+  source_system?: PayflowSourceSystem;
   kind: string;
   file_name: string;
   date_time: string;
@@ -906,6 +910,7 @@ export interface PayflowImportRun {
 
 export interface PayflowImportJob {
   id: number;
+  source_system?: PayflowSourceSystem;
   job_type: string;
   status: "queued" | "running" | "completed" | "failed" | string;
   file_name: string;
@@ -1734,6 +1739,9 @@ export interface PayflowEmailUnsubscribeListItem {
   /** Present only when the unsubscribe API includes the From address. */
   from_email?: string | null;
   sender_email?: string | null;
+  sender_identity_id?: number | null;
+  /** The email the customer unsubscribed from, when it is known. */
+  communication_id?: number | null;
 }
 
 export interface PayflowEmailUnsubscribeListResponse {

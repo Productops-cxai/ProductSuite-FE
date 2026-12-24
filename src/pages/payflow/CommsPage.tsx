@@ -116,6 +116,7 @@ export function PayFlowCommsPage() {
   const isMobile = useIsMobile();
   const [rows, setRows] = useState<PayflowCommunication[]>([]);
   const [clients, setClients] = useState<PayflowClient[]>([]);
+  const [clientsReady, setClientsReady] = useState(false);
   const [portfolios, setPortfolios] = useState<PayflowPortfolio[]>([]);
   const [summary, setSummary] = useState<PayflowCommunicationsSummary>(EMPTY_SUMMARY);
   const [dropOff, setDropOff] = useState<Record<string, number>>({});
@@ -162,16 +163,19 @@ export function PayFlowCommsPage() {
   ].join("|");
   const { offset, pageSize, goPrev, goNext } = useOffsetPagination(PAGE_SIZE, filterKey);
 
+  // Follow the link that was opened. Depends on the values, not on searchParams itself, so
+  // that switching tabs (which also rewrites the URL) keeps filters changed by hand.
+  const urlStatus = searchParams.get("status");
+  const urlChannel = searchParams.get("channel");
+  const urlClient = searchParams.get("client");
+  const urlWorkflow = searchParams.get("journey") || searchParams.get("workflow");
   useEffect(() => {
-    const nextStatus = searchParams.get("status");
-    const nextChannel = searchParams.get("channel");
-    const nextClient = searchParams.get("client");
-    const nextWorkflow = searchParams.get("journey") || searchParams.get("workflow");
-    if (nextStatus) setStatus(nextStatus);
-    if (nextChannel) setChannel(nextChannel);
-    if (nextClient) setClient(nextClient);
-    if (nextWorkflow) setWorkflow(nextWorkflow);
-  }, [searchParams]);
+    setStatus(urlStatus || "All Statuses");
+    setChannel(urlChannel || "All Channels");
+    setClient(urlClient || "All Clients");
+    setWorkflow(urlWorkflow || "All Workflows");
+    setSubClients((current) => (current.length > 0 ? [] : current));
+  }, [urlStatus, urlChannel, urlClient, urlWorkflow]);
 
   useEffect(() => {
     const t = window.setTimeout(() => setDebouncedQuery(query), 300);
@@ -186,6 +190,9 @@ export function PayFlowCommsPage() {
       })
       .catch(() => {
         /* keep empty clients; filters still work without names */
+      })
+      .finally(() => {
+        if (!cancelled) setClientsReady(true);
       });
     return () => {
       cancelled = true;
@@ -215,6 +222,9 @@ export function PayFlowCommsPage() {
       cancelled = true;
     };
   }, [selectedClientId]);
+
+  const waitingForClient = client !== "All Clients" && !clientsReady;
+  const clientUnknown = client !== "All Clients" && clientsReady && selectedClientId == null;
 
   const portfolioIds = useMemo(
     () => portfolioIdsByName(portfolios, subClients),
@@ -269,6 +279,16 @@ export function PayFlowCommsPage() {
     }
     setLoading(true);
     setError("");
+    // A client named in the link needs the client list first to become an id;
+    // without this the table would show every client's messages.
+    if (waitingForClient) return;
+    if (clientUnknown) {
+      setLoading(false);
+      setRows([]);
+      setSummary(EMPTY_SUMMARY);
+      setTotal(0);
+      return;
+    }
     listPayflowComms({ ...listFilters, limit: pageSize, offset })
       .then((commRes) => {
         if (cancelled) return;
@@ -297,7 +317,16 @@ export function PayFlowCommsPage() {
     return () => {
       cancelled = true;
     };
-  }, [listFilters, dateBounds.error, offset, pageSize, showUnsubscribers, showReplies]);
+  }, [
+    waitingForClient,
+    clientUnknown,
+    listFilters,
+    dateBounds.error,
+    offset,
+    pageSize,
+    showUnsubscribers,
+    showReplies,
+  ]);
 
   const rangeDirty = pendingFrom !== appliedFrom || pendingTo !== appliedTo;
   const rangeActive = Boolean(appliedFrom || appliedTo || date !== "All Dates");
@@ -335,13 +364,7 @@ export function PayFlowCommsPage() {
     <>
       <PageHeader
         title="Communications"
-        description={
-          showReplies
-            ? "Monitor customer collection communications across Clients and channels."
-            : showUnsubscribers
-            ? "Customers who opted out of collection email. The link is included only when the client applies Unsubscribe Option (Consent & Opt-Out). Review flags do not delay the opt-out."
-            : "Monitor customer collection communications across Clients and channels."
-        }
+        description="Monitor customer collection communications across Clients and channels."
       />
 
       {commTabs.length > 1 ? (

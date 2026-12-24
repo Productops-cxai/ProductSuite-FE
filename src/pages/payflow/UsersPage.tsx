@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   createPayflowRole,
   createPayflowUser,
   deletePayflowRole,
+  listPayflowClients,
   listPayflowPermissions,
   listPayflowRoles,
   listPayflowUsers,
@@ -91,11 +92,24 @@ export function PayFlowUsersPage() {
   });
   const [query, setQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState("All Roles");
+  const [clientFilter, setClientFilter] = useState("All Clients");
+  const [clientNames, setClientNames] = useState<string[]>([]);
   const [statusFilter, setStatusFilter] = useState("All Statuses");
   const [adding, setAdding] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const userFilterKey = `${query}|${roleFilter}|${statusFilter}`;
+  const userFilterKey = `${query}|${roleFilter}|${clientFilter}|${statusFilter}`;
+  // The users API has no client filter; the list is complete, so it is applied here.
+  // Platform-wide users work in every client, so they always match.
+  const shownUsers = useMemo(
+    () =>
+      clientFilter === "All Clients"
+        ? users
+        : users.filter(
+            (u) => u.role_scope === "platform_wide" || u.assigned_clients.includes(clientFilter),
+          ),
+    [users, clientFilter],
+  );
   const {
     pageItems: userRows,
     total: userTotal,
@@ -103,7 +117,7 @@ export function PayFlowUsersPage() {
     pageSize: userPageSize,
     goPrev: userGoPrev,
     goNext: userGoNext,
-  } = useClientPagedList(users, PAGE_SIZE, userFilterKey);
+  } = useClientPagedList(shownUsers, PAGE_SIZE, userFilterKey);
 
   const load = () => {
     setLoading(true);
@@ -149,6 +163,21 @@ export function PayFlowUsersPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query]);
 
+  useEffect(() => {
+    if (!canManageUsers) return;
+    let cancelled = false;
+    listPayflowClients({})
+      .then((res) => {
+        if (!cancelled) setClientNames((res.clients || []).map((c) => c.name));
+      })
+      .catch(() => {
+        /* the other filters still work without the client list */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canManageUsers]);
+
   if (accessLoading) {
     return <p className="text-sm text-muted-foreground">Checking access…</p>;
   }
@@ -175,7 +204,7 @@ export function PayFlowUsersPage() {
     <>
       <PageHeader
         title="Users & Permissions"
-        description="Manage PayFlow users, roles and operational access. Client assignment is done from Clients."
+        description="Manage PayFlow users, roles, Client assignments and operational access."
         actions={
           canAddUsers ? (
             <Btn variant="primary" onClick={() => setAdding((v) => !v)}>
@@ -220,6 +249,12 @@ export function PayFlowUsersPage() {
           onChange={setRoleFilter}
         />
         <FilterSelect
+          label="Client"
+          value={clientFilter}
+          options={["All Clients", ...clientNames]}
+          onChange={setClientFilter}
+        />
+        <FilterSelect
           label="Status"
           value={statusFilter}
           options={["All Statuses", "Invitation Pending", "Active", "Inactive"]}
@@ -230,7 +265,7 @@ export function PayFlowUsersPage() {
       {error ? <p className="mb-3 text-sm text-red-600">{error}</p> : null}
       {loading ? (
         <p className="text-sm text-slate-500">Loading users…</p>
-      ) : users.length === 0 ? (
+      ) : shownUsers.length === 0 ? (
         <EmptyState title="No users match" description="Adjust the search or filters." />
       ) : isMobile ? (
         <MobileRecordCards>
@@ -294,7 +329,7 @@ export function PayFlowUsersPage() {
         </DataTable>
       )}
 
-      {!loading && users.length > 0 ? (
+      {!loading && shownUsers.length > 0 ? (
         <Pagination
           total={userTotal}
           offset={userOffset}

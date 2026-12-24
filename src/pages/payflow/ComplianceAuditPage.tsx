@@ -2,9 +2,14 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ApiError } from "../../api/client";
 import {
+  getComplianceRule,
   listComplianceAudit,
+  listComplianceRules,
   type ComplianceAuditEntry,
 } from "../../api/compliance";
+import { listPayflowAccounts, listPayflowClients } from "../../api/payflow";
+import { CompareVersions } from "../../components/payflow/compliance/compliance-common";
+import { LookupFilter, type LookupOption } from "../../components/payflow/compliance/LookupFilter";
 import {
   DataTable,
   EmptyState,
@@ -31,10 +36,34 @@ const ENTITY_TYPES = [
   { value: "override", label: "Override" },
 ];
 
-function optionalId(value: string) {
-  const trimmed = value.trim();
-  if (!trimmed || !/^\d+$/.test(trimmed)) return undefined;
-  return Number(trimmed);
+function findRules(search: string): Promise<LookupOption[]> {
+  return listComplianceRules({ search, sort: "name", order: "asc", limit: 20 }).then((res) =>
+    res.rules.map((rule) => ({ id: rule.id, label: `${rule.code} · ${rule.name}` })),
+  );
+}
+
+function findClients(search: string): Promise<LookupOption[]> {
+  const needle = search.toLowerCase();
+  return listPayflowClients().then((res) =>
+    res.clients
+      .filter((client) => `${client.name} ${client.code}`.toLowerCase().includes(needle))
+      .map((client) => ({ id: client.id, label: client.name })),
+  );
+}
+
+function findAccounts(search: string): Promise<LookupOption[]> {
+  return listPayflowAccounts({ search, limit: 20 }).then((res) =>
+    res.accounts.map((account) => ({ id: account.id, label: account.account_reference })),
+  );
+}
+
+/** Rule entries carry the rule itself, so its code can be shown instead of the id. */
+function recordLabel(row: ComplianceAuditEntry) {
+  if (row.rule_id != null) {
+    const record = (row.after ?? row.before) as { code?: unknown } | null;
+    return typeof record?.code === "string" ? record.code : `Rule ${row.rule_id}`;
+  }
+  return ENTITY_TYPES.find((item) => item.value && item.value === row.entity_type)?.label ?? row.entity_type ?? "";
 }
 
 function stamp(value: string | null) {
@@ -44,54 +73,44 @@ function stamp(value: string | null) {
   return date.toLocaleString();
 }
 
-function jsonText(value: unknown) {
-  if (value == null) return "—";
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
-}
-
-function IdFilter({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <label className="flex h-9 w-full min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2.5 shadow-subtle xl:w-auto">
-      <span className="shrink-0 text-[11px] font-medium text-muted-foreground">{label}</span>
-      <input
-        value={value}
-        aria-label={label}
-        placeholder="Any"
-        onChange={(event) => onChange(event.target.value)}
-        className="w-24 min-w-0 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
-      />
-    </label>
-  );
-}
-
 export function PayFlowComplianceAuditPage() {
   const { isOperationsAdmin } = usePayFlowAccess();
   const [searchParams] = useSearchParams();
-  const initialRule = searchParams.get("rule_id") || searchParams.get("ruleId") || "";
+  const initialRule = Number(searchParams.get("rule_id") || searchParams.get("ruleId")) || null;
   const [query, setQuery] = useState("");
   const [entityType, setEntityType] = useState("");
-  const [ruleId, setRuleId] = useState(initialRule);
-  const [clientId, setClientId] = useState("");
-  const [accountId, setAccountId] = useState("");
+  const [rule, setRule] = useState<LookupOption | null>(
+    initialRule ? { id: initialRule, label: `Rule ${initialRule}` } : null,
+  );
+  const [client, setClient] = useState<LookupOption | null>(null);
+  const [account, setAccount] = useState<LookupOption | null>(null);
   const [rows, setRows] = useState<ComplianceAuditEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(isOperationsAdmin);
   const [error, setError] = useState("");
 
+  const ruleId = rule?.id;
+  const clientId = client?.id;
+  const accountId = account?.id;
   const filterKey = `${entityType}|${ruleId}|${clientId}|${accountId}`;
   const { offset, pageSize, goPrev, goNext } = useOffsetPagination(PAGE_SIZE, filterKey);
+
+  // Opened from a link with only the rule's id: show its code and name.
+  useEffect(() => {
+    if (!initialRule || !isOperationsAdmin) return;
+    let cancelled = false;
+    getComplianceRule(initialRule)
+      .then((found) => {
+        if (cancelled) return;
+        setRule((current) =>
+          current?.id === found.id ? { id: found.id, label: `${found.code} · ${found.name}` } : current,
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [initialRule, isOperationsAdmin]);
 
   useEffect(() => {
     if (!isOperationsAdmin) {
@@ -105,9 +124,9 @@ export function PayFlowComplianceAuditPage() {
     setError("");
     listComplianceAudit({
       entity_type: entityType || undefined,
-      rule_id: optionalId(ruleId),
-      client_id: optionalId(clientId),
-      account_id: optionalId(accountId),
+      rule_id: ruleId,
+      client_id: clientId,
+      account_id: accountId,
       limit: pageSize,
       offset,
     })
@@ -133,7 +152,10 @@ export function PayFlowComplianceAuditPage() {
   const needle = query.trim().toLowerCase();
   const visible = needle
     ? rows.filter((row) =>
-        `${row.rule_name || ""} ${row.event || ""} ${row.by || ""}`.toLowerCase().includes(needle),
+        [recordLabel(row), row.rule_name, row.client_name, row.account_reference, row.event, row.by, row.reason]
+          .join(" ")
+          .toLowerCase()
+          .includes(needle),
       )
     : rows;
 
@@ -142,28 +164,43 @@ export function PayFlowComplianceAuditPage() {
       <PageHeader
         title="Compliance Audit Log"
         description={
-          ruleId
-            ? `History for rule ${ruleId}`
+          rule
+            ? `History for ${rule.label}`
             : "Rule changes, historical versions and communication execution checks."
         }
       />
-      <SearchInput
-        value={query}
-        onChange={setQuery}
-        placeholder="Search compliance history"
-        className="mb-4 max-w-sm"
-      />
-      <div className="mb-4 flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center">
-        <FilterSelect
-          label="Type"
-          value={entityType}
-          onChange={setEntityType}
-          options={ENTITY_TYPES}
-        />
-        <IdFilter label="Rule" value={ruleId} onChange={setRuleId} />
-        <IdFilter label="Client" value={clientId} onChange={setClientId} />
-        <IdFilter label="Account" value={accountId} onChange={setAccountId} />
-      </div>
+      {isOperationsAdmin ? (
+        <div className="mb-4 flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center [&>*]:md:!w-auto">
+          <SearchInput
+            value={query}
+            onChange={setQuery}
+            placeholder="Search compliance history"
+            className="md:min-w-[280px]"
+          />
+          <FilterSelect label="Type" value={entityType} onChange={setEntityType} options={ENTITY_TYPES} />
+          <LookupFilter
+            label="Rule"
+            placeholder="Find by rule name or ID"
+            value={rule}
+            load={findRules}
+            onChange={setRule}
+          />
+          <LookupFilter
+            label="Client"
+            placeholder="Find by client name"
+            value={client}
+            load={findClients}
+            onChange={setClient}
+          />
+          <LookupFilter
+            label="Account"
+            placeholder="Find by account number"
+            value={account}
+            load={findAccounts}
+            onChange={setAccount}
+          />
+        </div>
+      ) : null}
 
       {!isOperationsAdmin ? (
         <EmptyState title="Audit history is restricted to Operations Admin" />
@@ -175,7 +212,7 @@ export function PayFlowComplianceAuditPage() {
         <p className="text-sm text-muted-foreground">Loading compliance history…</p>
       ) : visible.length === 0 ? (
         <EmptyState
-          title={needle && rows.length > 0 ? "No audit entries match this search" : "No audit entries yet"}
+          title={needle && rows.length > 0 ? "No entries on this page match the search" : "No audit entries yet"}
         />
       ) : (
         <>
@@ -187,14 +224,15 @@ export function PayFlowComplianceAuditPage() {
               <Tr key={row.id}>
                 <Td className="text-xs">{stamp(row.at)}</Td>
                 <Td className="max-w-[230px] whitespace-normal">
-                  {row.rule_name || row.entity_type || "—"}
-                  <p className="text-xs text-muted-foreground">
-                    {row.rule_id != null
-                      ? String(row.rule_id)
-                      : row.entity_id != null
-                        ? `${row.entity_type || "Record"} ${row.entity_id}`
-                        : ""}
-                  </p>
+                  {row.rule_name || "—"}
+                  <p className="text-xs text-muted-foreground">{recordLabel(row)}</p>
+                  {row.client_name || row.account_reference ? (
+                    <p className="text-xs text-muted-foreground">
+                      {[row.client_name, row.account_reference && `Account ${row.account_reference}`]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+                  ) : null}
                 </Td>
                 <Td className="max-w-[180px] whitespace-normal">{row.event || "—"}</Td>
                 <Td>{row.by || "—"}</Td>
@@ -205,19 +243,7 @@ export function PayFlowComplianceAuditPage() {
                   <StatusPill>{row.approval || "—"}</StatusPill>
                 </Td>
                 <Td>
-                  <details>
-                    <summary className="cursor-pointer text-xs text-primary">Compare versions</summary>
-                    <div className="max-w-[300px] space-y-2 py-2">
-                      <p className="text-xs font-semibold">Previous</p>
-                      <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all text-[10px]">
-                        {jsonText(row.before)}
-                      </pre>
-                      <p className="text-xs font-semibold">Updated</p>
-                      <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all text-[10px]">
-                        {jsonText(row.after)}
-                      </pre>
-                    </div>
-                  </details>
+                  <CompareVersions before={row.before} after={row.after} />
                 </Td>
               </Tr>
             ))}

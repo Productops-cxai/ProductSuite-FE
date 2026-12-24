@@ -1,49 +1,141 @@
-import type {
-  ComplianceApiRule,
-  ComplianceCatalog,
-  ComplianceConditionDraft,
-  ComplianceConfigValue,
-  ComplianceFieldSpec,
-  ComplianceRuleSaveBody,
-  ComplianceRuleTypeOption,
-  ComplianceRuleWrite,
-} from "../types";
+import type { ComplianceApiRule, ComplianceConditionDraft, ComplianceRuleTypeOption } from "../types";
+import type { ComplianceRuleDraft, ComplianceRuleSavePayload } from "../types/compliance";
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-export function emptyComplianceDraft(category = ""): ComplianceRuleWrite {
+const TIME_KEYS = [
+  "start",
+  "end",
+  "weekend_start",
+  "weekend_end",
+  "saturday_start",
+  "saturday_end",
+  "sunday_start",
+  "sunday_end",
+];
+const NUMBER_KEYS = [
+  "interval_hours",
+  "daily",
+  "weekly",
+  "monthly",
+  "consent_expiry_days",
+  "retention_days",
+];
+/** Condition fields the server compares as numbers. */
+const NUMERIC_FIELDS = [
+  "Contact Attempts",
+  "Outstanding Balance",
+  "Days Past Due",
+  "Days Since Last Contact",
+  "Days Since Conversation",
+  "Days Since Notice",
+];
+
+export type ComplianceSettingGroup = "hours" | "limits" | "consent" | "reply" | "content" | "retention";
+
+const GROUP_KEYS: Record<ComplianceSettingGroup, string[]> = {
+  hours: [...TIME_KEYS, "days"],
+  limits: ["daily", "weekly", "monthly", "interval_hours", "combined", "count_events", "scope"],
+  consent: ["consent_method", "consent_expiry_days", "resubscribe", "promotional_only"],
+  reply: ["reply", "keywords"],
+  content: ["required_text"],
+  retention: ["retention_days"],
+};
+const KNOWN_KEYS = Object.values(GROUP_KEYS).flat();
+
+const CATEGORY_GROUP: Record<string, ComplianceSettingGroup> = {
+  "Permitted Hours": "hours",
+  Frequency: "limits",
+  "Unsubscribe Option": "consent",
+  "Consent & Opt-Out": "consent",
+  "Reply Handling": "reply",
+  Content: "content",
+  "Additional Controls": "retention",
+};
+const NEED_GROUP: Record<string, ComplianceSettingGroup> = {
+  hours: "hours",
+  days: "hours",
+  limit: "limits",
+  text: "content",
+  retention: "retention",
+};
+
+/** Which blocks of settings apply to a rule, from its category and what its type needs. */
+export function settingGroupsFor(
+  type: ComplianceRuleTypeOption | undefined,
+  category: string,
+): ComplianceSettingGroup[] {
+  const groups = [CATEGORY_GROUP[category], ...(type?.needs || []).map((need) => NEED_GROUP[need])];
+  return [...new Set(groups.filter(Boolean))];
+}
+
+export function settingKeysFor(type: ComplianceRuleTypeOption | undefined, category: string): string[] {
+  return settingGroupsFor(type, category).flatMap((group) => GROUP_KEYS[group]);
+}
+
+/**
+ * Settings to keep when the rule type or category changes. Values the old rule used and the
+ * new one also uses stay; the rest of the old rule's settings would silently change what the
+ * new rule does (promotional_only narrows any rule), so they are dropped. Settings the new
+ * rule uses start from the server's defaults.
+ */
+export function settingsAfterTypeChange(
+  current: Record<string, unknown>,
+  previousKeys: string[],
+  type: ComplianceRuleTypeOption | undefined,
+  category: string,
+  defaults: Record<string, unknown> = {},
+): Record<string, unknown> {
+  const keys = settingKeysFor(type, category);
+  const needsHours = (type?.needs || []).includes("hours");
+  const next: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(current)) {
+    if (!KNOWN_KEYS.includes(key) || (keys.includes(key) && previousKeys.includes(key))) next[key] = value;
+  }
+  for (const key of keys) {
+    if (TIME_KEYS.includes(key) && !needsHours) {
+      // A days-only rule must not inherit an hours window.
+      delete next[key];
+    } else if (next[key] === undefined && defaults[key] !== undefined) {
+      next[key] = defaults[key];
+    }
+  }
+  return next;
+}
+
+export function emptyComplianceDraft(): ComplianceRuleDraft {
   return {
     name: "",
     rule_type: "",
-    category,
+    category: "",
     description: "",
-    classification: "Mandatory",
+    enforcement: "Mandatory",
     regulatory_authority: "",
     legal_reference: "",
-    effective_date: "",
-    expiry_date: "",
+    source: "",
+    jurisdiction_type: "",
     country: "",
-    states: [],
-    regions: [],
-    cities: [],
-    postal_codes: [],
-    collector_types: [],
-    debt_types: [],
-    channels: [],
+    state: "",
+    region: "",
+    city: "",
+    postal: "",
+    collector_type: "",
+    debt_type: "",
+    channel: "All Channels",
     logic: "AND",
     conditions: [],
-    applicability_conditions: "",
-    configuration: {},
+    settings: {},
     action: "Block",
-    override_allowed: false,
-    override_authorization_level: "",
-    override_reason_required: false,
+    override_policy: "Not Permitted",
+    priority: "100",
+    effective_from: "",
+    effective_until: "",
+    client_id: null,
     change_reason: "",
-    intent: "draft",
   };
 }
 
-export function conditionsFromApi(raw: Record<string, unknown>[] | undefined): ComplianceConditionDraft[] {
+function conditionsFromApi(raw: Record<string, unknown>[] | undefined): ComplianceConditionDraft[] {
   return (raw || [])
     .map((item, index) => ({
       id: String(item.id || `c${index + 1}`),
@@ -55,252 +147,243 @@ export function conditionsFromApi(raw: Record<string, unknown>[] | undefined): C
     .filter((item) => item.field);
 }
 
-export function draftFromApiRule(rule: ComplianceApiRule): ComplianceRuleWrite {
-  const policy = rule.override_policy || "Not Permitted";
-  const allowed = policy !== "Not Permitted" && policy !== "";
-  const settings = (rule.settings || {}) as Record<string, ComplianceConfigValue>;
+export function draftFromApiRule(rule: ComplianceApiRule): ComplianceRuleDraft {
   return {
-    ...emptyComplianceDraft(rule.category),
     name: rule.name || "",
     rule_type: rule.rule_type || "",
     category: rule.category || "",
     description: rule.description || "",
-    classification: rule.enforcement || "Mandatory",
+    enforcement: rule.enforcement || "Mandatory",
     regulatory_authority: rule.regulatory_authority || "",
     legal_reference: rule.legal_reference || "",
-    effective_date: rule.effective_from || "",
-    expiry_date: rule.effective_until || "",
+    source: rule.source || "",
+    jurisdiction_type: rule.jurisdiction_type || "",
     country: rule.country || "",
-    states: rule.state ? [rule.state] : [],
-    regions: rule.region ? [rule.region] : [],
-    cities: rule.city ? [rule.city] : [],
-    postal_codes: rule.postal ? [rule.postal] : [],
-    collector_types: rule.collector_type ? [rule.collector_type] : [],
-    debt_types: rule.debt_type ? [rule.debt_type] : [],
-    channels: rule.channel ? [rule.channel] : [],
+    state: rule.state || "",
+    region: rule.region || "",
+    city: rule.city || "",
+    postal: rule.postal || "",
+    collector_type: rule.collector_type || "",
+    debt_type: rule.debt_type || "",
+    channel: rule.channel || "All Channels",
     logic: rule.logic === "OR" ? "OR" : "AND",
     conditions: conditionsFromApi(rule.conditions),
-    configuration: { ...settings },
+    settings: { ...(rule.settings || {}) },
     action: rule.action || "Block",
-    override_allowed: allowed,
-    override_authorization_level: allowed ? policy : "",
-    override_reason_required: policy === "Operations Admin With Reason",
-    intent: "save",
+    override_policy: rule.override_policy || "Not Permitted",
+    priority: rule.priority == null ? "" : String(rule.priority),
+    effective_from: rule.effective_from || "",
+    effective_until: rule.effective_until || "",
+    client_id: rule.client_id ?? null,
+    change_reason: "",
   };
 }
 
-export function fieldsForRuleType(type: ComplianceRuleTypeOption | undefined): ComplianceFieldSpec[] {
-  if (!type) return [];
-  const needs = type.needs || [];
-  const fields: ComplianceFieldSpec[] = [];
-  if (needs.includes("hours")) {
-    fields.push(
-      { key: "start", label: "Start time", type: "time", required: true, options: [] },
-      { key: "end", label: "End time", type: "time", required: true, options: [] },
-      { key: "days", label: "Permitted days", type: "weekdays", required: true, options: [] },
-    );
-  } else if (needs.includes("days")) {
-    fields.push({ key: "days", label: "Allowed days", type: "weekdays", required: true, options: [] });
-  }
-  if (needs.includes("limit")) {
-    fields.push(
-      { key: "interval_hours", label: "Minimum interval (hours)", type: "number", required: false, options: [] },
-      { key: "daily", label: "Daily limit", type: "number", required: false, options: [] },
-      { key: "weekly", label: "Weekly limit", type: "number", required: false, options: [] },
-      { key: "monthly", label: "Monthly limit", type: "number", required: false, options: [] },
-    );
-  }
-  if (needs.includes("retention")) {
-    fields.push({
-      key: "retention_days",
-      label: "Retention period (days)",
-      type: "number",
-      required: true,
-      options: [],
-    });
-  }
-  if (needs.includes("text")) {
-    fields.push({ key: "required_text", label: "Required text", type: "textarea", required: true, options: [] });
-  }
-  return fields;
-}
-
-function oneValue(label: string, values: string[], issues: string[]) {
-  if (values.length > 1) issues.push(`${label} accepts a single value.`);
-}
-
-function positive(value: ComplianceConfigValue | undefined) {
-  const number = Number(value);
-  return Number.isFinite(number) && number > 0;
-}
-
-function settingsFromDraft(draft: ComplianceRuleWrite): Record<string, unknown> {
-  const source = draft.configuration || {};
+/** The server replaces the whole settings object, so everything loaded has to be sent back. */
+function settingsFromDraft(source: Record<string, unknown>): Record<string, unknown> {
   const settings: Record<string, unknown> = {};
-  for (const key of [
-    "start",
-    "end",
-    "weekend_start",
-    "weekend_end",
-    "saturday_start",
-    "saturday_end",
-    "sunday_start",
-    "sunday_end",
-  ]) {
-    const value = String(source[key] || "").trim();
-    if (value) settings[key] = value.slice(0, 5);
-  }
-  if (Array.isArray(source.days)) {
-    settings.days = source.days.map((day) => Number(day)).filter((day) => day >= 0 && day <= 6);
-  }
-  for (const key of ["interval_hours", "daily", "weekly", "monthly", "consent_expiry_days", "retention_days"]) {
-    if (source[key] !== "" && source[key] != null) settings[key] = Number(source[key]);
-  }
-  if (typeof source.required_text === "string" && source.required_text.trim()) {
-    settings.required_text = source.required_text.trim();
+  for (const [key, value] of Object.entries(source)) {
+    if (value === undefined) continue;
+    if (NUMBER_KEYS.includes(key)) {
+      // Cleared: leave it out, which the server reads as "not set".
+      if (value === null || value === "") continue;
+      settings[key] = Number(value);
+    } else if (TIME_KEYS.includes(key)) {
+      settings[key] = String(value ?? "").trim().slice(0, 5);
+    } else {
+      settings[key] = value;
+    }
   }
   return settings;
 }
 
-export function overridePolicy(draft: ComplianceRuleWrite) {
-  if (!draft.override_allowed) return "Not Permitted";
-  if (
-    draft.override_authorization_level === "Operations Admin With Reason" ||
-    draft.override_authorization_level === "Client Configurable"
-  ) {
-    return draft.override_authorization_level;
-  }
-  return draft.override_reason_required ? "Operations Admin With Reason" : "Client Configurable";
-}
-
-export function toComplianceSaveBody(draft: ComplianceRuleWrite, reason?: string): ComplianceRuleSaveBody {
-  const settings = settingsFromDraft(draft);
+export function toComplianceSaveBody(draft: ComplianceRuleDraft): ComplianceRuleSavePayload {
   return {
     name: draft.name.trim(),
     description: draft.description.trim() || null,
     rule_type: draft.rule_type,
     category: draft.category,
-    enforcement: draft.classification,
+    enforcement: draft.enforcement,
     regulatory_authority: draft.regulatory_authority.trim() || null,
     legal_reference: draft.legal_reference.trim() || null,
+    source: draft.source.trim() || null,
+    jurisdiction_type: draft.jurisdiction_type,
     country: draft.country,
-    state: draft.states[0] || "",
-    region: draft.regions[0] || "",
-    city: draft.cities[0] || "",
-    postal: (draft.postal_codes[0] || "").toUpperCase(),
-    collector_type: draft.collector_types[0] || "",
-    debt_type: draft.debt_types[0] || "",
-    channel: draft.channels[0] || "All Channels",
-    logic: draft.logic || "AND",
-    conditions: (draft.conditions || [])
+    state: draft.state,
+    region: draft.region.trim(),
+    city: draft.city.trim(),
+    postal: draft.postal.trim().toUpperCase(),
+    collector_type: draft.collector_type,
+    debt_type: draft.debt_type,
+    channel: draft.channel || "All Channels",
+    logic: draft.logic,
+    conditions: draft.conditions
       .filter((item) => item.field)
       .map((item) => ({
         id: item.id,
         field: item.field,
         operator: item.operator || "Equals",
-        value: item.value || "",
-        period: Number(item.period) || 7,
+        value: item.value.trim(),
+        period: item.period || 7,
       })),
-    settings,
+    settings: settingsFromDraft(draft.settings),
     action: draft.action,
-    override_policy: overridePolicy(draft),
-    effective_from: draft.effective_date || null,
-    effective_until: draft.expiry_date || null,
-    reason: reason?.trim() || undefined,
+    override_policy: draft.override_policy,
+    priority: draft.priority.trim() === "" ? null : Number(draft.priority),
+    effective_from: draft.effective_from || null,
+    effective_until: draft.effective_until || null,
+    client_id: draft.client_id,
+    reason: draft.change_reason.trim() || undefined,
   };
 }
 
+function text(value: unknown) {
+  return String(value ?? "").trim();
+}
+
+function isNumber(value: unknown) {
+  return text(value) !== "" && Number.isFinite(Number(value));
+}
+
+function positive(value: unknown) {
+  return isNumber(value) && Number(value) > 0;
+}
+
+/**
+ * What stops the rule from being saved. `strict` adds the checks the server makes before a
+ * rule can be submitted or stay in force.
+ */
 export function complianceSaveIssues(
-  draft: ComplianceRuleWrite,
-  catalog: ComplianceCatalog,
+  draft: ComplianceRuleDraft,
   ruleTypes: ComplianceRuleTypeOption[],
   options: { strict: boolean; requireReason: boolean },
 ) {
   const issues: string[] = [];
+  const settings = draft.settings;
   const type = ruleTypes.find((item) => item.code === draft.rule_type);
   if (!draft.name.trim()) issues.push("Rule name is required.");
-  if (!draft.rule_type || !type) issues.push("Select a rule type.");
-  if (!draft.category) issues.push("Rule category is required.");
-  else if (catalog.categories.length && !catalog.categories.some((item) => item.name === draft.category)) {
-    issues.push("Rule category is not one of the supported topics.");
-  }
-  if (!draft.classification) issues.push("Enforcement is required.");
-  else if (catalog.classifications.length && !catalog.classifications.includes(draft.classification)) {
-    issues.push("Enforcement must be Mandatory, Client Configurable, or Advisory.");
-  }
+  if (!type) issues.push("Select a rule type.");
+  if (!draft.category) issues.push("Pick the kind of rule in step 1.");
   if (!draft.country) issues.push("Country is required.");
-  else if (catalog.countries.length && !catalog.countries.includes(draft.country)) {
-    issues.push("Country must be United States or Canada.");
+  if (draft.effective_from && draft.effective_until && draft.effective_until < draft.effective_from) {
+    issues.push("Effective until must follow effective from.");
   }
-  if (!draft.action) issues.push("Enforcement action is required.");
-  else if (catalog.actions.length && !catalog.actions.includes(draft.action)) {
-    issues.push("Action is not one of the supported values.");
+  if (draft.client_id != null && draft.action === "Allow") {
+    issues.push("Client-specific rules may only add restrictions, not bypass inherited requirements.");
   }
-  oneValue("State / province", draft.states, issues);
-  oneValue("Region", draft.regions, issues);
-  oneValue("City", draft.cities, issues);
-  oneValue("Postal code", draft.postal_codes, issues);
-  oneValue("Channel", draft.channels, issues);
-  oneValue("Collector type", draft.collector_types, issues);
-  oneValue("Debt type", draft.debt_types, issues);
-  if (draft.channels[0] && catalog.channels.length && !catalog.channels.includes(draft.channels[0])) {
-    issues.push("Channel is not one of the supported channels.");
+  for (const key of TIME_KEYS) {
+    if (text(settings[key]) && !TIME_RE.test(text(settings[key]).slice(0, 5))) {
+      issues.push(`${key.replace(/_/g, " ")} must be a time (HH:MM).`);
+    }
   }
-  if (draft.effective_date && draft.expiry_date && draft.expiry_date < draft.effective_date) {
-    issues.push("Expiry date cannot be before the effective date.");
+  for (const key of NUMBER_KEYS) {
+    if (text(settings[key]) && !(isNumber(settings[key]) && Number(settings[key]) >= 0)) {
+      issues.push(`${key.replace(/_/g, " ")} must be a number of zero or more.`);
+    }
   }
-  const start = String(draft.configuration.start || "");
-  const end = String(draft.configuration.end || "");
-  if (start && !TIME_RE.test(start)) issues.push("Start time must be HH:MM.");
-  if (end && !TIME_RE.test(end)) issues.push("End time must be HH:MM.");
-  if (start && end && start >= end) issues.push("Start time must be before the end time.");
   if (options.requireReason && !draft.change_reason.trim()) {
     issues.push("A reason for the change is required.");
   }
+  if (!options.strict) return issues;
 
   const needs = type?.needs || [];
-  const days = Array.isArray(draft.configuration.days) ? draft.configuration.days : [];
-  const numericCondition = (draft.conditions || []).some(
-    (item) => item.value.trim() !== "" && !Number.isNaN(Number(item.value)) && Number(item.period) > 0,
-  );
-  if (options.strict) {
-    if (!draft.legal_reference.trim()) issues.push("Legal reference / source is required.");
-    if (!draft.effective_date) issues.push("Effective date is required.");
-    if (needs.includes("hours")) {
-      if (!start || !end) issues.push("Permitted hours need a start time and an end time.");
-      if (!days.length) issues.push("Select at least one permitted day.");
-    }
-    if (needs.includes("days") && !days.length) issues.push("Select at least one permitted day.");
-    if (needs.includes("retention") && !positive(draft.configuration.retention_days)) {
-      issues.push("Record retention needs a number of days.");
-    }
-    if (needs.includes("text") && !String(draft.configuration.required_text || "").trim()) {
-      issues.push("Required text is required for this rule type.");
-    }
-    if (needs.includes("limit")) {
-      const configured = ["daily", "weekly", "monthly", "interval_hours"].some((key) =>
-        positive(draft.configuration[key]),
-      );
-      if (!configured && !numericCondition) {
-        issues.push("A frequency rule needs a threshold and a rolling period.");
-      }
-    }
-    if (needs.includes("period") && !(draft.conditions || []).some((item) => positive(item.value))) {
-      issues.push("This rule type needs a period of at least one day.");
-    }
-    if (draft.classification === "Mandatory" && draft.action === "Allow") {
-      issues.push("A Mandatory rule needs a restricting action. Allow is not a restriction.");
-    }
-    if (draft.classification === "Mandatory" && overridePolicy(draft) === "Client Configurable") {
-      issues.push("A Mandatory rule cannot be overridden by the client.");
-    }
-    const hasLimit = ["daily", "weekly", "monthly", "interval_hours", "consent_expiry_days"].some((key) =>
-      positive(draft.configuration[key]),
-    );
-    const hasText = Boolean(String(draft.configuration.required_text || "").trim());
-    if (!(draft.conditions || []).some((item) => item.field) && !hasLimit && !hasText) {
-      issues.push("Add at least one condition or limit. This rule can never apply.");
+  const days = Array.isArray(settings.days) ? settings.days : [];
+  const numericConditions = draft.conditions.filter((item) => NUMERIC_FIELDS.includes(item.field));
+  if (!draft.legal_reference.trim()) issues.push("Regulatory reference is required.");
+  if (!draft.effective_from) issues.push("Effective from is required.");
+  if (draft.enforcement === "Mandatory" && draft.action === "Allow") {
+    issues.push("A Mandatory rule needs a restricting action. Allow is not a restriction.");
+  }
+  if (draft.enforcement === "Mandatory" && draft.override_policy === "Client Configurable") {
+    issues.push("A Mandatory rule cannot be overridden by the client.");
+  }
+  if (needs.includes("hours")) {
+    if (!text(settings.start) || !text(settings.end)) {
+      issues.push("Permitted hours need a start time and an end time.");
+    } else if (text(settings.start) >= text(settings.end)) {
+      issues.push("The end of the contact window must follow its start.");
     }
   }
+  for (const [prefix, label] of [
+    ["weekend", "Weekend"],
+    ["saturday", "Saturday"],
+    ["sunday", "Sunday"],
+  ]) {
+    const start = text(settings[`${prefix}_start`]);
+    const end = text(settings[`${prefix}_end`]);
+    if (Boolean(start) !== Boolean(end)) issues.push(`${label} hours need both a start time and an end time.`);
+    else if (start && start >= end) issues.push(`${label} end must follow its start.`);
+  }
+  if ((needs.includes("hours") || needs.includes("days")) && !days.length) {
+    issues.push("Select at least one permitted day.");
+  }
+  const hasLimit = ["daily", "weekly", "monthly", "interval_hours"].some((key) => positive(settings[key]));
+  if (needs.includes("limit") && !hasLimit && !numericConditions.some((item) => isNumber(item.value))) {
+    issues.push("A frequency rule needs a threshold and a rolling period.");
+  }
+  if (needs.includes("period") && !numericConditions.some((item) => positive(item.value))) {
+    issues.push("This rule type needs a period of at least one day.");
+  }
+  if (needs.includes("retention") && !positive(settings.retention_days)) {
+    issues.push("Record retention needs a number of days.");
+  }
+  for (const item of numericConditions) {
+    if (item.operator !== "Between" && !isNumber(item.value)) issues.push(`${item.field} needs a numeric value.`);
+  }
+  if (
+    !draft.conditions.length &&
+    !hasLimit &&
+    !positive(settings.consent_expiry_days) &&
+    !text(settings.required_text)
+  ) {
+    issues.push("Add at least one condition or limit. This rule can never apply.");
+  }
   return issues;
+}
+
+const SETTING_LABELS: Record<string, string> = {
+  start: "Weekday start",
+  end: "Weekday end",
+  weekend_start: "Weekend start",
+  weekend_end: "Weekend end",
+  saturday_start: "Saturday start",
+  saturday_end: "Saturday end",
+  sunday_start: "Sunday start",
+  sunday_end: "Sunday end",
+  days: "Permitted days",
+  daily: "Maximum per day",
+  weekly: "Maximum per week",
+  monthly: "Maximum per month",
+  interval_hours: "Minimum interval (hours)",
+  combined: "Combine attempts across channels",
+  count_events: "Contacts counted",
+  scope: "Counted per",
+  consent_method: "Consent capture method",
+  consent_expiry_days: "Consent expiry (days)",
+  resubscribe: "Re-subscription eligible",
+  promotional_only: "Promotional communications only",
+  reply: "Communication capability",
+  keywords: "Unsubscribe / help keywords",
+  required_text: "Required disclosure / opt-out language",
+  retention_days: "Record retention period (days)",
+};
+
+export const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+function settingText(key: string, value: unknown) {
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (key === "days" && Array.isArray(value)) return value.map((day) => WEEKDAYS[Number(day)] ?? day).join(", ");
+  if (Array.isArray(value)) return value.join(", ");
+  return text(value);
+}
+
+/** Stored settings that affect this rule, ready to display. Blank and zero ("no limit") are left out. */
+export function describeSettings(rule: ComplianceApiRule, type?: ComplianceRuleTypeOption) {
+  const settings = rule.settings || {};
+  const keys = settingKeysFor(type, rule.category);
+  // Applies to a rule of any category.
+  if (settings.promotional_only === true && !keys.includes("promotional_only")) keys.push("promotional_only");
+  return keys
+    .map((key) => ({ key, label: SETTING_LABELS[key] ?? key, value: settingText(key, settings[key]) }))
+    .filter((item) => item.value !== "" && item.value !== "0");
 }

@@ -771,7 +771,7 @@ export function PayFlowWorkflowDetailPage() {
                     setNoteAction("reject");
                   }}
                 >
-                  Reject / Regenerate
+                  Reject / Request Regeneration
                 </Btn>
               )}
               {showPrimaryAction && (

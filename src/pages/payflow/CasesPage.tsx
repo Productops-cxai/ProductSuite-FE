@@ -23,6 +23,7 @@ import { Pagination } from "../../components/ui/Pagination";
 import { usePayFlowAccess } from "../../context/PayFlowAccessContext";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { useOffsetPagination } from "../../hooks/useOffsetPagination";
+import { accountActionText } from "../../lib/adaptive-workflow";
 import { portfolioIdsByName, subClientNames } from "../../lib/sub-clients";
 import type {
   PayflowAccount,
@@ -66,6 +67,7 @@ export function PayFlowCasesPage() {
   const [accounts, setAccounts] = useState<PayflowAccount[]>([]);
   const [total, setTotal] = useState(0);
   const [clients, setClients] = useState<PayflowClient[]>([]);
+  const [clientsReady, setClientsReady] = useState(false);
   const [portfolios, setPortfolios] = useState<PayflowPortfolio[]>([]);
   const [statuses, setStatuses] = useState<string[]>([]);
   const [workflows, setWorkflows] = useState<string[]>([]);
@@ -80,11 +82,14 @@ export function PayFlowCasesPage() {
 
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [clientFilter, setClientFilter] = useState("All Clients");
+  const [clientFilter, setClientFilter] = useState(searchParams.get("client") || "All Clients");
   const [subClients, setSubClients] = useState<string[]>([]);
   const [status, setStatus] = useState(searchParams.get("status") || "All Statuses");
-  const [workflow, setWorkflow] = useState("All Workflows");
-  const [humanReview, setHumanReview] = useState("All");
+  const [workflow, setWorkflow] = useState(searchParams.get("workflow") || "All Workflows");
+  const [humanReview, setHumanReview] = useState(() => {
+    const raw = searchParams.get("human_review");
+    return raw === "Yes" || raw === "No" ? raw : "All";
+  });
 
   const filterKey = [
     debouncedSearch,
@@ -96,10 +101,18 @@ export function PayFlowCasesPage() {
   ].join("|");
   const { offset, pageSize, goPrev, goNext } = useOffsetPagination(PAGE_SIZE, filterKey);
 
+  // Follow the link that was opened; a filter changed by hand stays until the link changes.
+  const urlStatus = searchParams.get("status");
+  const urlClient = searchParams.get("client");
+  const urlWorkflow = searchParams.get("workflow");
+  const urlReview = searchParams.get("human_review");
   useEffect(() => {
-    const nextStatus = searchParams.get("status");
-    if (nextStatus) setStatus(nextStatus);
-  }, [searchParams]);
+    setStatus(urlStatus || "All Statuses");
+    setClientFilter(urlClient || "All Clients");
+    setWorkflow(urlWorkflow || "All Workflows");
+    setHumanReview(urlReview === "Yes" || urlReview === "No" ? urlReview : "All");
+    setSubClients((current) => (current.length > 0 ? [] : current));
+  }, [urlStatus, urlClient, urlWorkflow, urlReview]);
 
   useEffect(() => {
     const t = window.setTimeout(() => setDebouncedSearch(search.trim()), 300);
@@ -114,6 +127,9 @@ export function PayFlowCasesPage() {
       })
       .catch(() => {
         /* filters still work without names */
+      })
+      .finally(() => {
+        if (!cancelled) setClientsReady(true);
       });
     return () => {
       cancelled = true;
@@ -143,6 +159,10 @@ export function PayFlowCasesPage() {
     };
   }, [selectedClientId]);
 
+  const waitingForClient = clientFilter !== "All Clients" && !clientsReady;
+  const clientUnknown =
+    clientFilter !== "All Clients" && clientsReady && selectedClientId == null;
+
   const portfolioIds = useMemo(
     () => portfolioIdsByName(portfolios, subClients),
     [portfolios, subClients],
@@ -152,6 +172,15 @@ export function PayFlowCasesPage() {
     let cancelled = false;
     setLoading(true);
     setError("");
+    // A client named in the link needs the client list first to become an id;
+    // without this the table would show every client's accounts for a moment.
+    if (waitingForClient) return;
+    if (clientUnknown) {
+      setAccounts([]);
+      setTotal(0);
+      setLoading(false);
+      return;
+    }
     listPayflowAccounts({
       client_id: selectedClientId,
       portfolio_ids: portfolioIds,
@@ -184,6 +213,8 @@ export function PayFlowCasesPage() {
       cancelled = true;
     };
   }, [
+    waitingForClient,
+    clientUnknown,
     selectedClientId,
     portfolioIds,
     status,
@@ -193,6 +224,13 @@ export function PayFlowCasesPage() {
     pageSize,
     offset,
   ]);
+
+  const filtersActive =
+    Boolean(debouncedSearch) ||
+    clientFilter !== "All Clients" ||
+    status !== "All Statuses" ||
+    workflow !== "All Workflows" ||
+    humanReview !== "All";
 
   return (
     <>
@@ -206,7 +244,7 @@ export function PayFlowCasesPage() {
                 <Btn variant="ghost">Import History</Btn>
               </Link>
               <Link to="/payflow/cases/import">
-                <Btn variant="primary">Upload Daily CRM File</Btn>
+                <Btn variant="primary">Upload Daily File</Btn>
               </Link>
             </div>
           ) : undefined
@@ -282,14 +320,12 @@ export function PayFlowCasesPage() {
       {error ? <p className="mb-3 text-sm text-destructive">{error}</p> : null}
       {loading ? <p className="text-sm text-muted-foreground">Loading accounts…</p> : null}
 
-      {!loading && !error && total === 0 && !debouncedSearch && clientFilter === "All Clients" ? (
+      {!loading && !error && total === 0 ? (
         <p className="text-sm text-muted-foreground">
-          No accounts yet. Upload the daily CRM file to create them.
+          {filtersActive
+            ? "No accounts match these filters."
+            : "No accounts yet. Upload a file to create them."}
         </p>
-      ) : null}
-
-      {!loading && !error && accounts.length === 0 && total === 0 && (debouncedSearch || clientFilter !== "All Clients") ? (
-        <p className="text-sm text-muted-foreground">No accounts match these filters.</p>
       ) : null}
 
       {!loading && !error && accounts.length > 0 ? (
@@ -314,6 +350,11 @@ export function PayFlowCasesPage() {
                         DPD {a.days_past_due == null ? "—" : a.days_past_due}
                       </span>
                       {a.portfolio_name ? <span>{a.portfolio_name}</span> : null}
+                      <span>{a.current_workflow || "No workflow"}</span>
+                      <span>Next: {accountActionText(a.next_action)}</span>
+                      {a.human_review ? (
+                        <span className="font-medium text-destructive">Human review</span>
+                      ) : null}
                     </div>
                   }
                 />
@@ -321,30 +362,24 @@ export function PayFlowCasesPage() {
             </MobileRecordCards>
           ) : (
             <DataTable
-              minWidth={1180}
+              minWidth={1480}
               head={[
-                "Account ID",
-                "Customer",
                 "Client",
                 "Sub-Client",
-                "Outstanding",
-                "Status",
-                "Days past due",
-                "Last updated",
-                "",
+                "Customer",
+                "Account Reference",
+                "Outstanding Balance",
+                "Collection Status",
+                "Current Workflow",
+                "Last Action",
+                "Next Action",
+                "Human Review",
+                "Days Past Due",
+                "Last Updated",
               ]}
             >
               {accounts.map((a) => (
                 <tr key={a.id} className="border-b border-border last:border-0 hover:bg-surface">
-                  <Td className="tabular font-medium">{a.account_reference}</Td>
-                  <Td>
-                    <Link
-                      to={`/payflow/cases/${a.id}`}
-                      className="font-medium text-foreground hover:underline"
-                    >
-                      {a.customer_name}
-                    </Link>
-                  </Td>
                   <Td>
                     <Link
                       to={`/payflow/clients/${a.client_id}`}
@@ -354,6 +389,15 @@ export function PayFlowCasesPage() {
                     </Link>
                   </Td>
                   <Td className="text-muted-foreground">{a.portfolio_name || "—"}</Td>
+                  <Td>
+                    <Link
+                      to={`/payflow/cases/${a.id}`}
+                      className="font-medium text-foreground hover:underline"
+                    >
+                      {a.customer_name}
+                    </Link>
+                  </Td>
+                  <Td className="tabular text-muted-foreground">{a.account_reference}</Td>
                   <Td className="tabular font-medium">
                     {formatCurrency(a.outstanding_balance)}
                   </Td>
@@ -362,19 +406,21 @@ export function PayFlowCasesPage() {
                       {a.collection_status}
                     </StatusPill>
                   </Td>
+                  <Td className="text-muted-foreground">{a.current_workflow || "—"}</Td>
+                  <Td className="text-muted-foreground">{accountActionText(a.last_action)}</Td>
+                  <Td className="text-muted-foreground">{accountActionText(a.next_action)}</Td>
+                  <Td
+                    className={
+                      a.human_review ? "font-medium text-destructive" : "text-muted-foreground"
+                    }
+                  >
+                    {a.human_review ? "Yes" : "No"}
+                  </Td>
                   <Td className="tabular text-muted-foreground">
                     {a.days_past_due == null ? "—" : a.days_past_due}
                   </Td>
-                  <Td className="text-muted-foreground">
+                  <Td className="whitespace-nowrap text-muted-foreground">
                     {formatStamp(a.last_crm_refresh_at || a.updated_at)}
-                  </Td>
-                  <Td>
-                    <Link
-                      to={`/payflow/cases/${a.id}`}
-                      className="text-[12.5px] font-semibold text-primary hover:underline"
-                    >
-                      View Account
-                    </Link>
                   </Td>
                 </tr>
               ))}

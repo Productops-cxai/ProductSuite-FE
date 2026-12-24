@@ -1,5 +1,14 @@
+import { asReplyError } from "../../../api/replies";
 import type { Acknowledgment } from "../../../types/replies";
 import type { Tone } from "../lovable/payflow-ui";
+
+/** The sentence to show for a failed call. A missing permission is always said in plain words. */
+export function replyErrorText(err: unknown, fallback: string) {
+  const parsed = asReplyError(err);
+  if (!parsed) return fallback;
+  if (parsed.status === 403) return "You do not have permission to do this for this client.";
+  return parsed.message || fallback;
+}
 
 export function fmtDateTime(iso?: string | null) {
   if (!iso) return "—";
@@ -30,6 +39,7 @@ export function elapsed(iso: string | null | undefined, now = Date.now()) {
 /** Countdown from the server clock carried on the payload, not the laptop clock alone. */
 export function ackMinutesLeft(ack: Acknowledgment, serverTime?: string | null, now = Date.now()) {
   if (ack.status !== "pending" || !ack.due_at) return ack.minutes_left ?? null;
+  if (!serverTime && ack.minutes_left != null) return ack.minutes_left;
   const due = Date.parse(ack.due_at);
   const server = serverTime ? Date.parse(serverTime) : NaN;
   const skew = Number.isNaN(server) ? 0 : now - server;
@@ -50,8 +60,7 @@ export function ackTone(ack: Acknowledgment, minutesLeft: number | null): Tone {
     return ack.urgent || (minutesLeft != null && minutesLeft <= 5) ? "danger" : "info";
   }
   if (ack.status === "auto_acknowledged") return "info";
-  if (ack.status === "failed") return "danger";
-  if (ack.status === "blocked") return "warning";
+  if (ack.status === "failed" || ack.status === "blocked") return "danger";
   return "neutral";
 }
 

@@ -122,10 +122,10 @@ export function PayFlowIntegrationDetailPage() {
             "This integration either does not exist or belongs to a client outside your access."}
         </p>
         <Link
-          to="/payflow/system-mapping"
+          to="/payflow/integrations"
           className="mt-3 inline-block text-[13px] font-medium text-primary"
         >
-          Back to System Mapping
+          Back to Integrations
         </Link>
       </Panel>
     );
@@ -147,7 +147,7 @@ export function PayFlowIntegrationDetailPage() {
     <>
       <PageHeader
         breadcrumb={[
-          { label: "System Mapping", to: "/payflow/system-mapping" },
+          { label: "Integrations", to: "/payflow/integrations" },
           { label: `${integration.name} · ${integration.client_name}` },
         ]}
         title={`${integration.name}`}

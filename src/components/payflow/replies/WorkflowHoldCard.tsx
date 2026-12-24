@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { asReplyError, holdWorkflow, resumeWorkflow } from "../../../api/replies";
 import { Modal } from "../../ui/Modal";
 import { Btn, Field, SelectInput, StatusPill, TextArea } from "../lovable/payflow-ui";
-import { fmtDateTime } from "./reply-format";
+import { fmtDateTime, replyErrorText } from "./reply-format";
 import type { ConversationHold, ConversationWorkflow } from "../../../types/replies";
 import { HOLD_REASONS } from "../../../types/replies";
 
@@ -13,6 +13,7 @@ export function WorkflowHoldCard({
   canHold,
   canResume,
   onChanged,
+  onReload,
   bare = false,
 }: {
   accountId: number;
@@ -21,17 +22,21 @@ export function WorkflowHoldCard({
   canHold: boolean;
   canResume: boolean;
   onChanged?: (next: { workflow: ConversationWorkflow; hold: ConversationHold | null }) => void;
+  /** Someone else was faster: load the current state. */
+  onReload?: () => void;
   bare?: boolean;
 }) {
   const [dialog, setDialog] = useState<"hold" | "resume" | null>(null);
   const [reason, setReason] = useState("");
   const [remarks, setRemarks] = useState("");
   const [touched, setTouched] = useState(false);
+  const [reasonError, setReasonError] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   async function confirmHold() {
     setTouched(true);
+    setReasonError("");
     if (!reason) return;
     setBusy(true);
     setNotice(null);
@@ -45,8 +50,13 @@ export function WorkflowHoldCard({
       setNotice({ ok: true, text: "Workflow placed on hold. Scheduled communications are suspended." });
     } catch (err) {
       const parsed = asReplyError(err);
-      setNotice({ ok: false, text: parsed?.message || "Could not place the workflow on hold." });
+      if (parsed?.code === "invalid_reason") {
+        setReasonError(parsed.message);
+        return;
+      }
+      setNotice({ ok: false, text: replyErrorText(err, "Could not place the workflow on hold.") });
       setDialog(null);
+      if (parsed?.status === 409) onReload?.();
     } finally {
       setBusy(false);
     }
@@ -61,9 +71,9 @@ export function WorkflowHoldCard({
       setDialog(null);
       setNotice({ ok: true, text: "Workflow resumed. Scheduled communications will continue." });
     } catch (err) {
-      const parsed = asReplyError(err);
-      setNotice({ ok: false, text: parsed?.message || "Could not resume the workflow." });
+      setNotice({ ok: false, text: replyErrorText(err, "Could not resume the workflow.") });
       setDialog(null);
+      if (asReplyError(err)?.status === 409) onReload?.();
     } finally {
       setBusy(false);
     }
@@ -80,8 +90,8 @@ export function WorkflowHoldCard({
       <dl className="divide-y divide-border/60">
         <Line label="Workflow">{workflow?.name || "—"}</Line>
         <Line label="Status">
-          <StatusPill tone={hold ? "warning" : "success"} dot>
-            {hold ? "On Hold" : workflow?.status || "Active"}
+          <StatusPill tone={hold ? "warning" : workflow?.status === "Active" ? "success" : "neutral"} dot>
+            {hold ? "Workflow On Hold" : workflow?.status || "—"}
           </StatusPill>
         </Line>
         {hold ? (
@@ -140,6 +150,8 @@ export function WorkflowHoldCard({
           >
             Flag &amp; Hold Workflow
           </Btn>
+        ) : !workflow?.name ? (
+          <p className="text-[11px] text-muted-foreground">There is no active workflow to hold.</p>
         ) : (
           <p className="text-[11px] text-muted-foreground">
             You do not have permission to hold workflows for this client.
@@ -151,7 +163,7 @@ export function WorkflowHoldCard({
         open={dialog === "hold"}
         onClose={() => !busy && setDialog(null)}
         title="Flag & Hold Workflow"
-        description="Scheduled collection communications for this account will be temporarily suspended. Permitted manual customer responses remain available."
+        description="Scheduled collection communications for this workflow enrollment will be temporarily suspended. Permitted manual customer responses will remain available."
         footer={
           <div className="flex justify-end gap-2">
             <Btn onClick={() => setDialog(null)} disabled={busy}>
@@ -168,14 +180,18 @@ export function WorkflowHoldCard({
             <SelectInput
               value={reason || "Select a reason"}
               options={["Select a reason", ...HOLD_REASONS]}
-              onChange={(v) => setReason(v === "Select a reason" ? "" : v)}
+              onChange={(v) => {
+                setReasonError("");
+                setReason(v === "Select a reason" ? "" : v);
+              }}
             />
+            {reasonError ? <p className="mt-1 text-[11px] text-destructive">{reasonError}</p> : null}
             {touched && !reason ? (
               <p className="mt-1 text-[11px] text-destructive">Select a reason to place the workflow on hold.</p>
             ) : null}
           </Field>
           <Field label="Additional Remarks (optional)">
-            <TextArea value={remarks} onChange={setRemarks} rows={3} />
+            <TextArea value={remarks} onChange={(v) => setRemarks(v.slice(0, 2000))} rows={3} />
           </Field>
         </div>
       </Modal>
@@ -184,7 +200,7 @@ export function WorkflowHoldCard({
         open={dialog === "resume"}
         onClose={() => !busy && setDialog(null)}
         title="Resume Workflow"
-        description="The workflow resumes only if current payment, compliance and communication eligibility checks permit it. At most one waiting message is sent."
+        description="Confirm that the customer inquiry has been resolved. The workflow will resume only if current payment, compliance and communication eligibility checks permit it."
         footer={
           <div className="flex justify-end gap-2">
             <Btn onClick={() => setDialog(null)} disabled={busy}>
@@ -197,7 +213,7 @@ export function WorkflowHoldCard({
         }
       >
         <p className="text-[13px] text-muted-foreground">
-          Confirm that the customer inquiry has been handled and automated collection may continue.
+          After a resume at most one waiting message goes out, not everything that was missed.
         </p>
       </Modal>
     </div>

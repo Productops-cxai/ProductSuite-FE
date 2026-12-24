@@ -36,6 +36,7 @@ import {
   type Tone,
 } from "../../components/payflow/lovable/payflow-ui";
 import { usePayFlowAccess } from "../../context/PayFlowAccessContext";
+import { accountActionText } from "../../lib/adaptive-workflow";
 import { unsubscribeSourceLabel } from "../../lib/emailUnsubscribe";
 import type {
   EmailUnsubscribeEvent,
@@ -350,6 +351,7 @@ export function PayFlowCaseDetailPage() {
   const [unsubscribeEvent, setUnsubscribeEvent] = useState<EmailUnsubscribeEvent | null>(null);
   const [resubscribeEvent, setResubscribeEvent] = useState<EmailUnsubscribeEvent | null>(null);
   const [senderOverride, setSenderOverride] = useState<PayflowAccountSenderOverride | null>(null);
+  const [senderOverrideFailed, setSenderOverrideFailed] = useState(false);
   const [unsubscribeLoading, setUnsubscribeLoading] = useState(false);
   const [unsubscribeError, setUnsubscribeError] = useState("");
 
@@ -521,12 +523,15 @@ export function PayFlowCaseDetailPage() {
       return;
     }
     let cancelled = false;
+    setSenderOverrideFailed(false);
     getPayflowAccountSenderOverride(account.id)
       .then((res) => {
         if (!cancelled) setSenderOverride(res);
       })
       .catch(() => {
-        if (!cancelled) setSenderOverride(null);
+        if (cancelled) return;
+        setSenderOverride(null);
+        setSenderOverrideFailed(true);
       });
     return () => {
       cancelled = true;
@@ -828,8 +833,8 @@ export function PayFlowCaseDetailPage() {
     { label: "Original Balance", value: formatCurrency(account.original_balance) },
     { label: "Outstanding Balance", value: formatCurrency(account.outstanding_balance) },
     { label: "Amount Recovered", value: formatCurrency(account.recovered_balance) },
-    { label: "Last Action", value: account.last_action || "—" },
-    { label: "Next Action", value: account.next_action || "—" },
+    { label: "Last Action", value: accountActionText(account.last_action) },
+    { label: "Next Action", value: accountActionText(account.next_action) },
   ];
 
   const identityFacts = [
@@ -1234,8 +1239,8 @@ export function PayFlowCaseDetailPage() {
                   <div className="flex items-center justify-between gap-4 py-2">
                     <dt className="text-[13px] text-muted-foreground">Last / next action</dt>
                     <dd className="text-right text-[13px] font-medium text-foreground">
-                      {account.last_action || "—"}
-                      {account.next_action ? ` → ${account.next_action}` : ""}
+                      {accountActionText(account.last_action)}
+                      {account.next_action ? ` → ${accountActionText(account.next_action)}` : ""}
                     </dd>
                   </div>
                   {execution.human_review_id ? (
@@ -1255,20 +1260,9 @@ export function PayFlowCaseDetailPage() {
               </>
             ) : null}
           </Panel>
+        </div>
 
-          <CaseEmailSenderPanel
-            clientId={account.client_id}
-            comms={comms}
-            emailConsent={account.email_consent}
-          />
-
-          <CaseRepliesPanel
-            key={account.id}
-            accountId={account.id}
-            replies={account.customer_replies}
-            workflowHold={account.workflow_hold}
-          />
-
+        <div className="min-w-0 space-y-5">
           <AdaptiveCasePanel
             accountId={account.id}
             clientId={account.client_id}
@@ -1287,9 +1281,22 @@ export function PayFlowCaseDetailPage() {
             eligibility={eligibility}
             onExecution={setExecution}
           />
-        </div>
 
-        <div className="min-w-0 space-y-5">
+          <CaseRepliesPanel
+            key={account.id}
+            accountId={account.id}
+            replies={account.customer_replies}
+            workflowHold={account.workflow_hold}
+          />
+
+          <CaseEmailSenderPanel
+            clientId={account.client_id}
+            override={senderOverride}
+            overrideFailed={senderOverrideFailed}
+            emailConsent={account.email_consent}
+            emailEligibility={eligibility?.email?.eligibility_status}
+          />
+
           <div id="human-review" className="scroll-mt-24">
           <Panel
             title="Human Review"

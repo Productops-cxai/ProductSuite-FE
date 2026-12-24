@@ -8,7 +8,7 @@ export function PayFlowClientImportPage() {
       <PageHeader
         breadcrumb={[{ label: "Clients", to: "/payflow/clients" }, { label: "Import from File" }]}
         title="Import Clients"
-        description="Upload a CRM file containing Clients and their Sub-Clients/Portfolios (Client → Sub-Client). New records are created and existing ones updated after you review the preview."
+        description="Upload a file containing Clients and their Sub-Clients/Portfolios (Client → Sub-Client). New records are created and existing ones updated after you review the preview."
         actions={
           <Link to="/payflow/imports?type=client" className="text-[12.5px] font-semibold text-primary hover:underline">
             Import History
