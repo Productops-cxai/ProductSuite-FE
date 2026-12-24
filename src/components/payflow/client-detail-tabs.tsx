@@ -11,6 +11,7 @@ import {
 } from "../../api/payflow";
 import { dateRangeOrderError, resolveCommDateBounds } from "../../lib/comm-query";
 import { displayedFrom, failoverCue } from "../../lib/sender-attribution";
+import { portfolioIdsByName, subClientNames } from "../../lib/sub-clients";
 import { ClientComplianceRulesPanel } from "./ClientComplianceRules";
 import { CommDateRangeControls } from "./CommDateRangeControls";
 import { CommunicationExportDialog } from "./CommunicationExportDialog";
@@ -23,6 +24,7 @@ import {
   DataTable,
   EmptyState,
   FilterBar,
+  FilterMultiSelect,
   FilterSelect,
   Panel,
   SearchInput,
@@ -41,6 +43,7 @@ import type {
 } from "../../types";
 
 const PAGE_SIZE = 10;
+const ALL_SENDERS = "All Senders";
 
 function formatCurrency(value: number) {
   return new Intl.NumberFormat("en-US", {
@@ -326,7 +329,9 @@ export function ClientCommunicationsTab({
   const [appliedFrom, setAppliedFrom] = useState("");
   const [appliedTo, setAppliedTo] = useState("");
   const [dateError, setDateError] = useState("");
-  const [subClient, setSubClient] = useState("All Sub-Clients");
+  const [subClients, setSubClients] = useState<string[]>([]);
+  const [senders, setSenders] = useState<string[]>([]);
+  const [sender, setSender] = useState(ALL_SENDERS);
   const [exportOpen, setExportOpen] = useState(false);
   const [scopeId, setScopeId] = useState(clientId);
   if (scopeId !== clientId) {
@@ -338,11 +343,12 @@ export function ClientCommunicationsTab({
     setAppliedFrom("");
     setAppliedTo("");
     setDateError("");
-    setSubClient("All Sub-Clients");
+    setSubClients([]);
+    setSender(ALL_SENDERS);
     setExportOpen(false);
   }
 
-  const filterKey = [clientId, debouncedQuery, appliedFrom, appliedTo, subClient].join("|");
+  const filterKey = [clientId, debouncedQuery, appliedFrom, appliedTo, subClients.join(","), sender].join("|");
   const { offset, pageSize, goPrev, goNext } = useOffsetPagination(PAGE_SIZE, filterKey);
 
   useEffect(() => {
@@ -350,10 +356,10 @@ export function ClientCommunicationsTab({
     return () => window.clearTimeout(t);
   }, [query]);
 
-  const selectedPortfolioId = useMemo(() => {
-    if (subClient === "All Sub-Clients") return undefined;
-    return portfolios.find((p) => p.name === subClient)?.id;
-  }, [subClient, portfolios]);
+  const portfolioIds = useMemo(
+    () => portfolioIdsByName(portfolios, subClients),
+    [portfolios, subClients],
+  );
 
   const dateBounds = useMemo(
     () => resolveCommDateBounds({}, appliedFrom, appliedTo),
@@ -363,12 +369,13 @@ export function ClientCommunicationsTab({
   const listFilters = useMemo<PayflowCommListParams>(
     () => ({
       client_id: clientId,
-      portfolio_id: selectedPortfolioId,
+      portfolio_ids: portfolioIds,
+      sender_email: sender !== ALL_SENDERS ? sender : undefined,
       search: debouncedQuery || undefined,
       date_from: dateBounds.date_from,
       date_to: dateBounds.date_to,
     }),
-    [clientId, selectedPortfolioId, debouncedQuery, dateBounds.date_from, dateBounds.date_to],
+    [clientId, portfolioIds, sender, debouncedQuery, dateBounds.date_from, dateBounds.date_to],
   );
 
   useEffect(() => {
@@ -386,6 +393,7 @@ export function ClientCommunicationsTab({
       .then((res) => {
         if (!cancelled) {
           setRows(res.communications || []);
+          setSenders(res.senders || []);
           setTotal(res.total ?? (res.communications || []).length);
         }
       })
@@ -406,7 +414,7 @@ export function ClientCommunicationsTab({
 
   const rangeDirty = pendingFrom !== appliedFrom || pendingTo !== appliedTo;
   const rangeActive = Boolean(appliedFrom || appliedTo);
-  const filtersActive = Boolean(debouncedQuery || appliedFrom || appliedTo || selectedPortfolioId);
+  const filtersActive = Boolean(debouncedQuery || appliedFrom || appliedTo || portfolioIds.length > 0 || sender !== ALL_SENDERS);
 
   function applyRange() {
     const message = dateRangeOrderError(pendingFrom, pendingTo);
@@ -464,11 +472,20 @@ export function ClientCommunicationsTab({
           onReset={resetRange}
         />
         {portfolios.length > 0 ? (
-          <FilterSelect
+          <FilterMultiSelect
             label="Sub-Client"
-            value={subClient}
-            onChange={setSubClient}
-            options={["All Sub-Clients", ...portfolios.map((p) => p.name)]}
+            allLabel="All Sub-Clients"
+            selected={subClients}
+            onChange={setSubClients}
+            options={subClientNames(portfolios)}
+          />
+        ) : null}
+        {senders.length > 0 || sender !== ALL_SENDERS ? (
+          <FilterSelect
+            label="Sender"
+            value={sender}
+            onChange={setSender}
+            options={[ALL_SENDERS, ...senders]}
           />
         ) : null}
         <span

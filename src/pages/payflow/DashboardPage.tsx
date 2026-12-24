@@ -4,7 +4,9 @@ import { ApiError } from "../../api/client";
 import { getPayflowDashboard } from "../../api/payflow";
 import { EmailSubjectPerformanceSection } from "../../components/payflow/email-subjects/EmailSubjectPerformanceSection";
 import { PageHeader, Panel, KpiCard, KpiGrid, FilterBar, FilterSelect } from "../../components/payflow-ui";
+import { FilterMultiSelect } from "../../components/payflow/lovable/payflow-ui";
 import { usePayFlowAccess } from "../../context/PayFlowAccessContext";
+import { portfolioIdsByName, subClientNames } from "../../lib/sub-clients";
 import { cn } from "../../lib/utils";
 import type { PayflowDashboardFunnelStep, PayflowDashboardResponse } from "../../types";
 
@@ -55,6 +57,8 @@ export function PayFlowDashboardPage() {
   const [filterClients, setFilterClients] = useState<PayflowDashboardResponse["clients"]>([]);
   const [filterChannels, setFilterChannels] = useState<string[]>([]);
   const [filterWorkflows, setFilterWorkflows] = useState<string[]>([]);
+  const [portfolios, setPortfolios] = useState<{ id: number; name: string }[]>([]);
+  const [subClients, setSubClients] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [dateRange, setDateRange] = useState("today");
@@ -90,6 +94,7 @@ export function PayFlowDashboardPage() {
     getPayflowDashboard({
       date_range: range,
       client_id: effectiveClient ? Number(effectiveClient) : undefined,
+      portfolio_ids: effectiveClient ? portfolioIdsByName(portfolios, subClients) : undefined,
       channel: effectiveChannel || undefined,
       workflow: funnelWorkflow !== "all" ? funnelWorkflow : undefined,
       date_from: range === "custom" ? funnelDateFrom || undefined : undefined,
@@ -100,6 +105,7 @@ export function PayFlowDashboardPage() {
         setData(res);
         // Keep full dropdown catalogs stable even if a filtered response is thin.
         if (res.clients.length) setFilterClients(res.clients);
+        setPortfolios(res.portfolios || []);
         if (res.channels.length) setFilterChannels(res.channels);
         if (res.workflows.length) setFilterWorkflows(res.workflows);
       })
@@ -114,9 +120,12 @@ export function PayFlowDashboardPage() {
     return () => {
       cancelled = true;
     };
+    // `portfolios` comes from this request: a new sub-client choice is what reloads it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     dateRange,
     clientId,
+    subClients,
     channel,
     funnelClientId,
     funnelDate,
@@ -159,6 +168,17 @@ export function PayFlowDashboardPage() {
     ...filterWorkflows.map((w) => ({ value: w, label: w })),
   ];
 
+  // One choice for the whole page, shown beside each Client filter it applies to.
+  const subClientFilter = (
+    <FilterMultiSelect
+      label="Sub-Client"
+      allLabel="All Sub-Clients"
+      selected={subClients}
+      onChange={setSubClients}
+      options={subClientNames(portfolios)}
+    />
+  );
+
   return (
     <>
       <PageHeader title="Operations Dashboard" description={data.description} />
@@ -199,9 +219,13 @@ export function PayFlowDashboardPage() {
         <FilterSelect
           label="Client"
           value={clientId}
-          onChange={setClientId}
+          onChange={(value) => {
+            setClientId(value);
+            setSubClients([]);
+          }}
           options={clientOptions}
         />
+        {clientId !== "all" && funnelClientId === clientId ? subClientFilter : null}
         <FilterSelect
           label="Channel"
           value={channel}
@@ -225,6 +249,7 @@ export function PayFlowDashboardPage() {
                 value={k.display}
                 tone={k.tone === "primary" ? "primary" : "neutral"}
                 hint={k.hint || undefined}
+                trend={k.trend ?? undefined}
                 to={k.href || undefined}
               />
             ))}
@@ -270,9 +295,13 @@ export function PayFlowDashboardPage() {
           <FilterSelect
             label="Client"
             value={funnelClientId}
-            onChange={setFunnelClientId}
+            onChange={(value) => {
+              setFunnelClientId(value);
+              setSubClients([]);
+            }}
             options={clientOptions}
           />
+          {funnelClientId !== "all" ? subClientFilter : null}
           <FilterSelect
             label="Date"
             value={funnelDate}

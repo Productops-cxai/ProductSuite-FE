@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError } from "../../api/client";
 import {
@@ -6,6 +6,7 @@ import {
   listPayflowClientPortfolios,
   listPayflowClients,
   listPayflowWorkflows,
+  suggestPayflowWorkflowSteps,
 } from "../../api/payflow";
 import { StrategyCanvas } from "../../components/payflow/strategy-canvas";
 import {
@@ -30,7 +31,7 @@ import {
   draftStepTitle,
   isContactStep,
   makeDraftStep,
-  suggestFromPrompt,
+  stepTone,
   type DraftStep,
   type DraftStepKind,
 } from "../../lib/strategy-workflow";
@@ -41,6 +42,7 @@ import type {
   PayflowPortfolio,
   PayflowStrategy,
   PayflowStrategyCatalog,
+  PayflowSuggestedSteps,
 } from "../../types";
 
 const ADDABLE_KINDS: DraftStepKind[] = [
@@ -136,6 +138,11 @@ export function PayFlowWorkflowNewPage() {
   const [prompt, setPrompt] = useState("");
   const [clientId, setClientId] = useState(searchParams.get("clientId") || "");
   const [portfolioId, setPortfolioId] = useState(searchParams.get("portfolioId") || "");
+  /** Flow written by PayFlow AI. It has its own branches, so it is saved as it is. */
+  const [aiFlow, setAiFlow] = useState<PayflowSuggestedSteps | null>(null);
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestError, setSuggestError] = useState("");
+  const suggestRun = useRef(0);
   const [addKind, setAddKind] = useState<DraftStepKind>("Communication");
   const [steps, setSteps] = useState<DraftStep[]>([]);
   const [catalog, setCatalog] = useState<PayflowStrategyCatalog | null>(null);
@@ -251,9 +258,19 @@ export function PayFlowWorkflowNewPage() {
 
   const tips = useMemo(() => aiSuggestionsForSegment(segment), [segment]);
 
+  // Another client or scope has its own rules: a flow written for the old one no longer applies.
+  useEffect(() => {
+    suggestRun.current += 1;
+    setAiFlow(null);
+    setSuggesting(false);
+    setSuggestError("");
+  }, [clientId, portfolioId]);
+
   const previewStrategy: PayflowStrategy | null = useMemo(() => {
-    if (!steps.length) return null;
-    const built = assignDraftTemplates(buildStepsFromDraft(steps), templates);
+    if (!aiFlow && !steps.length) return null;
+    const built = aiFlow
+      ? aiFlow.steps
+      : assignDraftTemplates(buildStepsFromDraft(steps), templates);
     return {
       id: 0,
       code: "preview",
@@ -264,7 +281,7 @@ export function PayFlowWorkflowNewPage() {
       source: "Human Created",
       version: 1,
       segment,
-      entry_node_id: "t1",
+      entry_node_id: aiFlow ? aiFlow.entry_node_id : "t1",
       steps: built,
       stats: {
         steps: built.length,
@@ -283,7 +300,7 @@ export function PayFlowWorkflowNewPage() {
       ai_context: [],
       versions: [],
     };
-  }, [steps, name, clientId, segment, templates]);
+  }, [aiFlow, steps, name, clientId, segment, templates]);
 
   function patchStep(id: string, patch: Partial<DraftStep>) {
     setSteps((prev) =>
@@ -307,9 +324,41 @@ export function PayFlowWorkflowNewPage() {
     });
   }
 
-  function runAiSuggest() {
+  async function runAiSuggest() {
+    const wanted = prompt.trim();
+    if (!clientId || !portfolioId) {
+      setSuggestError("Select a client and a scope first.");
+      return;
+    }
+    if (wanted.length < 3) {
+      setSuggestError("Describe the outcome you want.");
+      return;
+    }
+    const run = ++suggestRun.current;
+    setSuggesting(true);
+    setSuggestError("");
     setError("");
-    setSteps(suggestFromPrompt(prompt, segment));
+    try {
+      const flow = await suggestPayflowWorkflowSteps({
+        client_id: Number(clientId),
+        portfolio_id: portfolioId === "parent" ? null : Number(portfolioId),
+        prompt: wanted,
+        segment: Object.fromEntries(
+          Object.entries(segment).filter(([, value]) => value && !value.startsWith("All ")),
+        ),
+      });
+      if (run !== suggestRun.current) return;
+      setAiFlow(flow);
+      setName((current) => current || flow.name);
+      setSummary((current) => current || flow.summary || "");
+    } catch (err) {
+      if (run !== suggestRun.current) return;
+      setSuggestError(
+        err instanceof ApiError ? err.detail : "PayFlow AI could not suggest steps. Try again.",
+      );
+    } finally {
+      if (run === suggestRun.current) setSuggesting(false);
+    }
   }
 
   async function createWorkflow() {
@@ -326,13 +375,15 @@ export function PayFlowWorkflowNewPage() {
       setError("Select a scope: parent client or a sub-client / portfolio.");
       return;
     }
-    if (steps.length === 0) {
+    if (!aiFlow && steps.length === 0) {
       setError("Add at least one step.");
       return;
     }
     setBusy(true);
     try {
-      const built = assignDraftTemplates(buildStepsFromDraft(steps), templates);
+      const built = aiFlow
+        ? aiFlow.steps
+        : assignDraftTemplates(buildStepsFromDraft(steps), templates);
       const created = await createPayflowWorkflow({
         name: name.trim(),
         client_id: Number(clientId),
@@ -341,7 +392,8 @@ export function PayFlowWorkflowNewPage() {
         coverage: "Targeted segment",
         segment,
         steps: built,
-        entry_node_id: "t1",
+        entry_node_id: aiFlow ? aiFlow.entry_node_id : "t1",
+        ...(aiFlow ? { ai_context: aiFlow.reasoning } : {}),
         status: "Draft",
         source: "Human Created",
       });
@@ -363,10 +415,10 @@ export function PayFlowWorkflowNewPage() {
           { label: "Create workflow" },
         ]}
         title="Create a workflow"
-        description="Describe what you want to get a starter flow, or add the steps yourself and drag them into the order you want."
+        description="Describe what you want and let PayFlow AI suggest a starting flow, or add the steps yourself and drag them into the order you want."
       />
 
-      <div className="grid gap-4 xl:grid-cols-[360px_1fr]">
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,360px)_minmax(0,1fr)]">
         <div className="space-y-4">
           <Panel title="Workflow details">
             <div className="space-y-3">
@@ -459,21 +511,43 @@ export function PayFlowWorkflowNewPage() {
           </Panel>
 
           <Panel
-            title="Starter flow"
+            title="Ask PayFlow AI"
             description="Describe the outcome you want. AI suggests the steps; you stay in control."
             action={<StatusPill tone="ai">AI</StatusPill>}
           >
             <Field label="Your prompt">
               <TextArea
                 value={prompt}
-                onChange={setPrompt}
+                onChange={(value) => setPrompt(value.slice(0, 800))}
                 placeholder="e.g. gentle SMS-first reminder for small balances, offer an installment plan if there is no payment after a week"
               />
             </Field>
-            <Btn className="mt-2" variant="primary" onClick={runAiSuggest}>
+            <Btn
+              className="mt-2"
+              variant="primary"
+              disabled={suggesting}
+              onClick={() => void runAiSuggest()}
+            >
               <SparklesIcon className="size-3.5" />
-              {steps.length ? "Re-suggest steps" : "Suggest steps"}
+              {suggesting
+                ? "Writing the steps…"
+                : aiFlow || steps.length
+                  ? "Re-suggest steps"
+                  : "Suggest steps"}
             </Btn>
+            {suggestError ? (
+              <p className="mt-2 text-[12px] text-destructive">{suggestError}</p>
+            ) : null}
+            {aiFlow?.reasoning.length ? (
+              <dl className="mt-3 space-y-2 border-t border-border/60 pt-3 text-[12px] leading-relaxed">
+                {aiFlow.reasoning.map((item) => (
+                  <div key={item.label}>
+                    <dt className="font-medium text-foreground">{item.label}</dt>
+                    <dd className="text-muted-foreground">{item.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : null}
             <ul className="mt-3 space-y-2 border-t border-border/60 pt-3">
               {tips.map((tip) => (
                 <li
@@ -491,8 +565,14 @@ export function PayFlowWorkflowNewPage() {
         <div className="space-y-4">
           <Panel
             title="Build the steps"
-            description="Drag a step by its handle to reorder it. A condition splits the flow into a YES and a NO path."
-            action={
+            description={
+              aiFlow
+                ? "Written by PayFlow AI. After you create the workflow you can edit any step and its message."
+                : "Drag a step by its handle to reorder it. A condition splits the flow into a YES and a NO path."
+            }
+            action={aiFlow ? (
+              <Btn onClick={() => setAiFlow(null)}>Discard AI steps</Btn>
+            ) : (
               <div className="flex items-end gap-2">
                 <SelectInput
                   value={addKind}
@@ -509,11 +589,26 @@ export function PayFlowWorkflowNewPage() {
                   Add
                 </Btn>
               </div>
-            }
+            )}
           >
-            {steps.length === 0 ? (
+            {aiFlow ? (
+              <ul className="space-y-2">
+                {aiFlow.steps.map((step, i) => (
+                  <li
+                    key={step.id || i}
+                    className="flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2.5 shadow-subtle"
+                  >
+                    <span className="text-[11px] font-bold text-muted-foreground">{i + 1}</span>
+                    <StatusPill tone={stepTone(step.kind)}>{step.kind}</StatusPill>
+                    <span className="truncate text-[12.5px] font-medium text-foreground">
+                      {step.title}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : steps.length === 0 ? (
               <p className="text-[12.5px] leading-relaxed text-muted-foreground">
-                No steps yet. Describe what you want in “Starter flow”, or add steps here and drag
+                No steps yet. Describe what you want in “Ask PayFlow AI”, or add steps here and drag
                 them into order.
               </p>
             ) : (
@@ -695,7 +790,7 @@ export function PayFlowWorkflowNewPage() {
               <div className="rounded-xl border border-dashed border-border-strong bg-surface px-6 py-14 text-center">
                 <p className="text-[13px] font-semibold text-foreground">No steps yet</p>
                 <p className="mx-auto mt-1 max-w-sm text-[12px] leading-relaxed text-muted-foreground">
-                  Add steps or build a starter flow, and the flow will appear here.
+                  Add steps or ask PayFlow AI, and the flow will appear here.
                 </p>
               </div>
             )}

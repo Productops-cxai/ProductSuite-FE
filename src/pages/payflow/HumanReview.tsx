@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ApiError } from "../../api/client";
-import { listPayflowClients, listPayflowReviews } from "../../api/payflow";
+import { listPayflowClientPortfolios, listPayflowClients, listPayflowReviews } from "../../api/payflow";
 import {
   DataTable,
   EmptyState,
   FilterBar,
+  FilterMultiSelect,
   FilterSelect,
   KpiCard,
   KpiGrid,
@@ -23,8 +24,10 @@ import { Pagination } from "../../components/ui/Pagination";
 import { usePayFlowAccess } from "../../context/PayFlowAccessContext";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { usePagePagination } from "../../hooks/useOffsetPagination";
+import { portfolioIdsByName, subClientNames } from "../../lib/sub-clients";
 import type {
   PayflowClient,
+  PayflowPortfolio,
   PayflowReview,
   PayflowReviewsSummary,
 } from "../../types";
@@ -91,7 +94,8 @@ export function PayFlowHumanReview() {
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [client, setClient] = useState(searchParams.get("client") || "All Clients");
-  const [subClient, setSubClient] = useState("All Sub-Clients");
+  const [portfolios, setPortfolios] = useState<PayflowPortfolio[]>([]);
+  const [subClients, setSubClients] = useState<string[]>([]);
   const [status, setStatus] = useState(searchParams.get("status") || "All Statuses");
   const [priority, setPriority] = useState(searchParams.get("priority") || "All Priorities");
   const [reason, setReason] = useState("All Reasons");
@@ -102,6 +106,7 @@ export function PayFlowHumanReview() {
   const filterKey = [
     debouncedSearch,
     client,
+    subClients.join(","),
     status,
     priority,
     reason,
@@ -144,6 +149,28 @@ export function PayFlowHumanReview() {
   }, [client, clients]);
 
   useEffect(() => {
+    setSubClients([]);
+    setPortfolios([]);
+    if (selectedClientId == null) return;
+    let cancelled = false;
+    listPayflowClientPortfolios(selectedClientId)
+      .then((res) => {
+        if (!cancelled) setPortfolios(res.portfolios || []);
+      })
+      .catch(() => {
+        /* the list still works without the sub-client choice */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedClientId]);
+
+  const portfolioIds = useMemo(
+    () => portfolioIdsByName(portfolios, subClients),
+    [portfolios, subClients],
+  );
+
+  useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError("");
@@ -153,6 +180,7 @@ export function PayFlowHumanReview() {
       page_size: pageSize,
     };
     if (selectedClientId != null) params.client_id = selectedClientId;
+    if (portfolioIds.length) params.portfolio_ids = portfolioIds;
     if (!isAll(status, "Statuses")) params.status = status;
     if (!isAll(priority, "Priorities")) params.priority = priority;
     if (!isAll(reason, "Reasons")) params.reason = reason;
@@ -187,6 +215,7 @@ export function PayFlowHumanReview() {
     };
   }, [
     selectedClientId,
+    portfolioIds,
     status,
     priority,
     reason,
@@ -196,10 +225,6 @@ export function PayFlowHumanReview() {
     page,
     pageSize,
   ]);
-
-  useEffect(() => {
-    setSubClient("All Sub-Clients");
-  }, [client]);
 
   const ruleOptions = useMemo(() => {
     const names = reviews.map((r) => r.rule_name).filter((name): name is string => !!name);
@@ -214,16 +239,6 @@ export function PayFlowHumanReview() {
     return Array.from(new Set(fromReviews)).sort();
   }, [actions, reviews]);
 
-  const subClientOptions = useMemo(() => {
-    if (isAll(client, "Clients")) return ["All Sub-Clients"];
-    const names = new Set<string>();
-    for (const r of reviews) {
-      if (r.client_name !== client) continue;
-      if (r.portfolio_name) names.add(r.portfolio_name);
-    }
-    return ["All Sub-Clients", ...[...names].sort()];
-  }, [reviews, client]);
-
   const rows = useMemo(() => {
     return reviews.filter((r) => {
       if (
@@ -234,15 +249,11 @@ export function PayFlowHumanReview() {
         return false;
       }
       if (!isAll(rule, "Rules") && r.rule_name !== rule) return false;
-      if (!isAll(subClient, "Sub-Clients") && (r.portfolio_name || "") !== subClient) {
-        return false;
-      }
       return true;
     });
-  }, [reviews, client, selectedClientId, rule, subClient]);
+  }, [reviews, client, selectedClientId, rule]);
 
-  const showSubClient = !isAll(client, "Clients") && subClientOptions.length > 1;
-  const localFilterActive = !isAll(rule, "Rules") || !isAll(subClient, "Sub-Clients");
+  const localFilterActive = !isAll(rule, "Rules");
 
   return (
     <>
@@ -271,12 +282,13 @@ export function PayFlowHumanReview() {
           onChange={setClient}
           options={["All Clients", ...clients.map((c) => c.name)]}
         />
-        {showSubClient ? (
-          <FilterSelect
+        {selectedClientId != null ? (
+          <FilterMultiSelect
             label="Sub-Client"
-            value={subClient}
-            onChange={setSubClient}
-            options={subClientOptions}
+            allLabel="All Sub-Clients"
+            selected={subClients}
+            onChange={setSubClients}
+            options={subClientNames(portfolios)}
           />
         ) : null}
         <FilterSelect

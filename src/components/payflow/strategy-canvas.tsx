@@ -406,6 +406,12 @@ export function StrategyCanvas({
     return () => el.removeEventListener("wheel", onWheel);
   }, []);
 
+  // A wide flow (many branches) starts at its centre, where the first step is.
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (el) el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2;
+  }, [strategy.id, entry]);
+
   const endPan = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (panRef.current?.pointerId !== event.pointerId) return;
     panRef.current = null;

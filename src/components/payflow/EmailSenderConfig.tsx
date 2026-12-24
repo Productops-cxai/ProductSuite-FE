@@ -5,6 +5,7 @@ import {
   deleteClientEmailProvider,
   deleteClientSenderIdentity,
   getClientEmailProvider,
+  getClientSenderHistory,
   getPayflowClient,
   listClientSenderIdentities,
   setPrimaryClientSenderIdentity,
@@ -27,7 +28,12 @@ import {
   verificationTone,
   type SenderGate,
 } from "../../lib/sender-attribution";
-import type { PayflowCommunication, PayflowDnsRecord, PayflowSenderIdentity } from "../../types";
+import type {
+  PayflowCommunication,
+  PayflowDnsRecord,
+  PayflowSenderHistoryItem,
+  PayflowSenderIdentity,
+} from "../../types";
 import { Modal } from "../ui/Modal";
 import { Btn, Field, StatusPill, TextInput } from "./lovable/payflow-ui";
 
@@ -693,6 +699,10 @@ export function EmailSenderConfig({
         ) : null}
       </div>
 
+      {canEdit && clientId != null ? (
+        <SenderHistory clientId={clientId} changed={[provider, identities]} />
+      ) : null}
+
       {editing ? (
         <SenderDialog
           clientId={clientId}
@@ -759,6 +769,74 @@ export function EmailSenderConfig({
       >
         <span className="sr-only">Confirm</span>
       </Modal>
+    </div>
+  );
+}
+
+function formatStamp(value: string) {
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  return d.toLocaleString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+/** Reloads when `changed` (the provider status and the senders) is replaced. */
+function SenderHistory({ clientId, changed }: { clientId: number; changed: [unknown, unknown] }) {
+  const [items, setItems] = useState<PayflowSenderHistoryItem[]>([]);
+  const [open, setOpen] = useState(false);
+  const [provider, identities] = changed;
+
+  useEffect(() => {
+    let cancelled = false;
+    getClientSenderHistory(clientId)
+      .then((res) => {
+        if (!cancelled) setItems(res.items || []);
+      })
+      .catch(() => {
+        if (!cancelled) setItems([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [clientId, provider, identities]);
+
+  if (items.length === 0) return null;
+  return (
+    <div className="mt-3">
+      <button
+        type="button"
+        aria-expanded={open}
+        className="text-[12px] font-medium text-primary hover:underline"
+        onClick={() => setOpen((v) => !v)}
+      >
+        {open ? "Hide" : "Show"} sender change history ({items.length})
+      </button>
+      {open ? (
+        <ul className="mt-2 divide-y divide-border rounded-md border border-border text-[12px]">
+          {items.map((item, i) => (
+            <li key={`${item.at}-${i}`} className="flex flex-wrap justify-between gap-2 px-3 py-2">
+              <span className="min-w-0 break-words">
+                <b>{item.action}</b>
+                {item.previous ? (
+                  <>
+                    {" · "}
+                    <span className="text-muted-foreground line-through">{item.previous}</span>
+                  </>
+                ) : null}
+                {item.next ? ` → ${item.next}` : null}
+              </span>
+              <span className="text-muted-foreground">
+                {item.user} · {formatStamp(item.at)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   );
 }

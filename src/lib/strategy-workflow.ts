@@ -612,52 +612,6 @@ export function aiSuggestionsForSegment(segment: {
   return tips;
 }
 
-/** Deterministic local "AI" suggestions — stays on the create screen (lovable behaviour). */
-export function suggestFromPrompt(
-  prompt: string,
-  segment?: { delinquency?: string; balance_band?: string },
-): DraftStep[] {
-  const p = prompt.toLowerCase();
-  const gentle = /gentle|soft|early|gradual|remind/.test(p);
-  const urgent = /urgent|fast|aggressive|escalat|final|late|overdue/.test(p);
-  const wantsPlan = /plan|installment|instalment|arrangement|afford/.test(p);
-  const wantsReview = /review|supervisor|approval|sensitive/.test(p);
-  const lateSegment = (segment?.delinquency || "").includes("90");
-
-  const first = makeDraftStep("Communication");
-  first.channel = CONTACT_CHANNEL;
-  first.purpose = MESSAGE_PURPOSES[0];
-  first.amount = urgent ? 0 : 1;
-  first.referenceEvent = "Previous Action";
-
-  const wait = makeDraftStep("Wait");
-  wait.amount = urgent ? 2 : gentle ? 5 : 3;
-  wait.referenceEvent = "Previous Action";
-
-  const check = makeDraftStep("Condition");
-
-  const second = makeDraftStep("Communication");
-  second.channel = CONTACT_CHANNEL;
-  second.purpose = wantsPlan
-    ? MESSAGE_PURPOSES.find((m) => /plan|arrangement/i.test(m)) || MESSAGE_PURPOSES[0]!
-    : MESSAGE_PURPOSES[1] || MESSAGE_PURPOSES[0]!;
-  second.amount = urgent ? 1 : 3;
-  second.referenceEvent = "Previous Action";
-
-  const steps: DraftStep[] = [first, wait, check, second, makeDraftStep("AI Reassessment")];
-  if (lateSegment || urgent) {
-    const finalNotice = makeDraftStep("Communication");
-    finalNotice.channel = CONTACT_CHANNEL;
-    finalNotice.purpose =
-      MESSAGE_PURPOSES.find((m) => /final|firm|notice/i.test(m)) || MESSAGE_PURPOSES[0]!;
-    finalNotice.amount = 5;
-    finalNotice.referenceEvent = "Previous Action";
-    steps.push(finalNotice);
-  }
-  if (wantsReview) steps.push(makeDraftStep("Human Review"));
-  return steps;
-}
-
 export function segmentChips(segment: Record<string, string> | undefined | null): string[] {
   return Object.entries(segment || {})
     .filter(([, v]) => !!v)

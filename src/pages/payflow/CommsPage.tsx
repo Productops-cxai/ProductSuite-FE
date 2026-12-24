@@ -14,6 +14,7 @@ import {
   DataTable,
   EmptyState,
   FilterBar,
+  FilterMultiSelect,
   FilterSelect,
   KpiCard,
   KpiGrid,
@@ -36,6 +37,7 @@ import { Pagination } from "../../components/ui/Pagination";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { useOffsetPagination } from "../../hooks/useOffsetPagination";
 import { dateRangeOrderError, presetDateRangeToParams, resolveCommDateBounds } from "../../lib/comm-query";
+import { portfolioIdsByName, subClientNames } from "../../lib/sub-clients";
 import type {
   PayflowClient,
   PayflowCommunication,
@@ -45,6 +47,7 @@ import type {
 
 const DATE_RANGES = ["Today", "Yesterday", "Last 7 Days", "This Month"];
 const PAGE_SIZE = 10;
+const ALL_SENDERS = "All Senders";
 
 const EMPTY_SUMMARY: PayflowCommunicationsSummary = {
   sent_today: 0,
@@ -133,7 +136,7 @@ export function PayFlowCommsPage() {
   const [appliedFrom, setAppliedFrom] = useState("");
   const [appliedTo, setAppliedTo] = useState("");
   const [dateError, setDateError] = useState("");
-  const [subClient, setSubClient] = useState("All Sub-Clients");
+  const [subClients, setSubClients] = useState<string[]>([]);
   const [exportOpen, setExportOpen] = useState(false);
   const [client, setClient] = useState(searchParams.get("client") || "All Clients");
   const [channel, setChannel] = useState(searchParams.get("channel") || "All Channels");
@@ -142,14 +145,16 @@ export function PayFlowCommsPage() {
     searchParams.get("journey") || searchParams.get("workflow") || "All Workflows",
   );
   const [purpose, setPurpose] = useState("All Purposes");
-  const [fromFilter, setFromFilter] = useState("");
+  const [senders, setSenders] = useState<string[]>([]);
+  const [sender, setSender] = useState(ALL_SENDERS);
   const filterKey = [
     debouncedQuery,
     date,
     appliedFrom,
     appliedTo,
     client,
-    subClient,
+    subClients.join(","),
+    sender,
     channel,
     status,
     workflow,
@@ -211,10 +216,10 @@ export function PayFlowCommsPage() {
     };
   }, [selectedClientId]);
 
-  const selectedPortfolioId = useMemo(() => {
-    if (subClient === "All Sub-Clients") return undefined;
-    return portfolios.find((p) => p.name === subClient)?.id;
-  }, [subClient, portfolios]);
+  const portfolioIds = useMemo(
+    () => portfolioIdsByName(portfolios, subClients),
+    [portfolios, subClients],
+  );
 
   const dateBounds = useMemo(
     () => resolveCommDateBounds(presetDateRangeToParams(date), appliedFrom, appliedTo),
@@ -224,7 +229,8 @@ export function PayFlowCommsPage() {
   const listFilters = useMemo<PayflowCommListParams>(
     () => ({
       client_id: selectedClientId,
-      portfolio_id: selectedPortfolioId,
+      portfolio_ids: portfolioIds,
+      sender_email: sender !== ALL_SENDERS ? sender : undefined,
       status: status !== "All Statuses" ? status : undefined,
       channel: channel !== "All Channels" ? channel : undefined,
       purpose: purpose !== "All Purposes" ? purpose : undefined,
@@ -235,7 +241,8 @@ export function PayFlowCommsPage() {
     }),
     [
       selectedClientId,
-      selectedPortfolioId,
+      portfolioIds,
+      sender,
       status,
       channel,
       purpose,
@@ -273,6 +280,7 @@ export function PayFlowCommsPage() {
         setChannels(commRes.channels || []);
         setPurposes(commRes.purposes || []);
         setWorkflows(commRes.workflows || []);
+        setSenders(commRes.senders || []);
         setTotal(commRes.total ?? (commRes.communications || []).length);
       })
       .catch((err) => {
@@ -291,11 +299,6 @@ export function PayFlowCommsPage() {
     };
   }, [listFilters, dateBounds.error, offset, pageSize, showUnsubscribers, showReplies]);
 
-  const visibleRows = useMemo(() => {
-    const q = fromFilter.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter((row) => (displayedFrom(row).email || "").toLowerCase().includes(q));
-  }, [rows, fromFilter]);
   const rangeDirty = pendingFrom !== appliedFrom || pendingTo !== appliedTo;
   const rangeActive = Boolean(appliedFrom || appliedTo || date !== "All Dates");
 
@@ -403,37 +406,31 @@ export function PayFlowCommsPage() {
             onChange={setDate}
             options={["All Dates", ...DATE_RANGES]}
           />
-          <CommDateRangeControls
-            from={pendingFrom}
-            to={pendingTo}
-            onFrom={(value) => {
-              setPendingFrom(value);
-              setDateError("");
-            }}
-            onTo={(value) => {
-              setPendingTo(value);
-              setDateError("");
-            }}
-            showApply={rangeDirty}
-            showReset={rangeDirty || rangeActive}
-            onApply={applyRange}
-            onReset={resetRange}
-          />
           <FilterSelect
             label="Client"
             value={client}
             onChange={(value) => {
               setClient(value);
-              setSubClient("All Sub-Clients");
+              setSubClients([]);
+              setSender(ALL_SENDERS);
             }}
             options={["All Clients", ...clients.map((c) => c.name)]}
           />
           {selectedClientId != null ? (
-            <FilterSelect
+            <FilterMultiSelect
               label="Sub-Client"
-              value={subClient}
-              onChange={setSubClient}
-              options={["All Sub-Clients", ...portfolios.map((p) => p.name)]}
+              allLabel="All Sub-Clients"
+              selected={subClients}
+              onChange={setSubClients}
+              options={subClientNames(portfolios)}
+            />
+          ) : null}
+          {(selectedClientId != null && senders.length > 0) || sender !== ALL_SENDERS ? (
+            <FilterSelect
+              label="Sender"
+              value={sender}
+              onChange={setSender}
+              options={[ALL_SENDERS, ...senders]}
             />
           ) : null}
           <FilterSelect
@@ -469,16 +466,22 @@ export function PayFlowCommsPage() {
             onChange={setPurpose}
             options={["All Purposes", ...purposes]}
           />
-          <label className="flex h-9 items-center gap-2 rounded-md border border-border bg-card px-2.5">
-            <span className="shrink-0 text-[11px] font-medium text-muted-foreground">From</span>
-            <input
-              value={fromFilter}
-              onChange={(event) => setFromFilter(event.target.value)}
-              placeholder="This page"
-              aria-label="Filter loaded rows by From email"
-              className="w-36 bg-transparent text-[13px] outline-none"
-            />
-          </label>
+          <CommDateRangeControls
+            from={pendingFrom}
+            to={pendingTo}
+            onFrom={(value) => {
+              setPendingFrom(value);
+              setDateError("");
+            }}
+            onTo={(value) => {
+              setPendingTo(value);
+              setDateError("");
+            }}
+            showApply={rangeDirty}
+            showReset={rangeDirty || rangeActive}
+            onApply={applyRange}
+            onReset={resetRange}
+          />
           <span
             className="inline-flex xl:ml-auto"
             title={
@@ -503,9 +506,6 @@ export function PayFlowCommsPage() {
         {!dateError && !loading ? (
           <p className="mb-3 text-[12px] text-muted-foreground">
             {`${total} communication${total === 1 ? "" : "s"} match the current filters. Records older than each client's retention period are excluded.`}
-            {fromFilter.trim()
-              ? " From email filters the rows already loaded on this page. The communications API has no sender query."
-              : ""}
           </p>
         ) : null}
 
@@ -523,7 +523,7 @@ export function PayFlowCommsPage() {
           <>
             {isMobile ? (
               <MobileRecordCards>
-                {visibleRows.map((c) => (
+                {rows.map((c) => (
                   <MobileRecordCard
                     key={c.id}
                     to={`/payflow/comms/${c.id}`}
@@ -567,7 +567,7 @@ export function PayFlowCommsPage() {
                   "Engagement",
                 ]}
               >
-                {visibleRows.map((c) => {
+                {rows.map((c) => {
                   const preview = (c.body_lines || []).filter(Boolean).join(" ").slice(0, 80);
                   const subtitleParts = [
                     c.date_label || c.code,
